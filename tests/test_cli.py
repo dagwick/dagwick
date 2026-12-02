@@ -164,3 +164,70 @@ def test_check_packs_do_not_trigger_the_dispute_hint():
     builtin = {"checks": [{"status": "warn", "pack": "dagwick"}]}
     assert not flagged([pack])
     assert flagged([pack, builtin])
+
+
+def test_format_json_is_an_alias_for_json():
+    path = str(DAGS / "demo_shining_pipeline.py")
+    assert run("check", path, "--format", "json") == run("check", path, "--json")
+
+
+def test_json_and_another_format_are_a_usage_error():
+    with pytest.raises(SystemExit) as err:
+        run("check", str(DAGS), "--json", "--format", "sarif")
+    assert err.value.code == 2
+
+
+def test_github_format_annotates_findings_relative_to_the_working_folder(monkeypatch):
+    monkeypatch.chdir(DAGS.parent.parent)
+    out, err = io.StringIO(), io.StringIO()
+    code = main(["check", "dev/dags", "--format", "github", "--min-grade", "C"], out=out, err=err)
+    assert code == BELOW_GRADE  # the exit code follows --min-grade as in text output
+    lines = out.getvalue().splitlines()
+    assert lines and all(line.startswith(("::error ", "::warning ")) for line in lines)
+    assert any("file=dev/dags/demo_average_pipeline.py," in line for line in lines)
+    assert err.getvalue() == ""  # no dispute hint in machine output
+
+
+def test_sarif_format_lists_findings_and_import_errors(tmp_path, monkeypatch):
+    (tmp_path / "broken_dag.py").write_text(
+        "from airflow.sdk import DAG\nraise RuntimeError('boom')\n"
+    )
+    (tmp_path / "ok_dag.py").write_text((DAGS / "demo_average_pipeline.py").read_text())
+    monkeypatch.chdir(tmp_path)
+    code, out = run("check", ".", "--format", "sarif")
+    assert code == LOAD_ERROR
+    (sarif_run,) = json.loads(out)["runs"]
+    uris = {
+        r["ruleId"]: r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        for r in sarif_run["results"]
+    }
+    assert uris.pop("import_error") == "broken_dag.py"
+    assert uris and set(uris.values()) == {"ok_dag.py"}
+
+
+def test_text_output_says_when_an_ack_expired_or_has_a_bad_date():
+    from dagwick.cli import render
+
+    def check(**over):
+        base = {"id": "x", "title": "T", "status": "pass", "fix": "do it", "items": []}
+        return {**base, **over}
+
+    report = {
+        "dag_id": "d",
+        "file": "d.py",
+        "score": 50.0,
+        "grade": "D",
+        "expired_acks": 1,
+        "checks": [
+            check(id="retries", title="Tasks retry", status="fail", ack_expired="2027-03-01"),
+            check(
+                id="catchup", title="Backfills", status="ack", ack_note="'until x1' is not a date"
+            ),
+        ],
+    }
+    out = io.StringIO()
+    render([report], {}, None, out)
+    text = out.getvalue()
+    assert "x Tasks retry: do it" in text and "(ack expired on 2027-03-01)" in text
+    assert "~ Backfills: 'until x1' is not a date" in text
+    assert text.rstrip().endswith("1 DAG checked, 1 expired ack")

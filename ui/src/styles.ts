@@ -124,6 +124,11 @@ html.dark .dagwick {
 .dagwick-health-head .dagwick-muted { font-size: 12px; }
 .dagwick-health .dagwick-cats { margin: 8px 0 0; }
 .dagwick-health-empty { margin: 6px 0 0; font-size: 13px; }
+.dagwick-health-fresh { margin: 6px 0 0; font-size: 13px; }
+.dagwick-health-fresh--pass { color: var(--dagwick-pass); }
+.dagwick-health-fresh--warn { color: var(--dagwick-warn); }
+.dagwick-health-fresh--fail { color: var(--dagwick-fail); font-weight: 600; }
+.dagwick-health-fresh--note { color: var(--dagwick-muted); }
 .dagwick-htile-value { font-size: 20px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .dagwick-htile-sub { font-size: 12px; margin-top: 2px; }
 .dagwick-htile--pass .dagwick-htile-value { color: var(--dagwick-pass); }
@@ -168,10 +173,13 @@ html.dark .dagwick {
 .dagwick-check-msg { font-size: 14px; color: var(--dagwick-muted); margin-top: 2px; }
 .dagwick-fix { margin-top: 8px; font-size: 13px; padding: 8px 12px; border-radius: 8px; background: var(--dagwick-surface); border-left: 3px solid var(--dagwick-accent); }
 .dagwick-fix-label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--dagwick-accent-text); margin-bottom: 2px; }
+.dagwick-why { margin-top: 8px; font-size: 13px; color: var(--dagwick-text); }
+.dagwick-why-label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--dagwick-muted); margin-bottom: 2px; }
+.dagwick-links { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .dagwick-dispute { display: inline-block; margin-top: 6px; font-size: 12px; color: var(--dagwick-muted); text-decoration: underline; text-underline-offset: 2px; }
 .dagwick-dispute:hover, .dagwick-dispute:focus-visible { color: var(--dagwick-accent-text); }
 .dagwick-clear { padding: 28px; text-align: center; color: var(--dagwick-muted); }
-.dagwick-foot { font-size: 12px; margin-top: 12px; text-align: right; }
+.dagwick-foot { font-size: 12px; margin-top: 12px; text-align: center; text-wrap: balance; }
 .dagwick-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 48px 16px; text-align: center; }
 .dagwick-empty h3 { margin: 8px 0 0; }
 
@@ -311,6 +319,14 @@ html.dark .dagwick {
 }
 .dagwick-dd > .dagwick-select { width: 100%; text-align: left; }
 .dagwick-dd-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dagwick-dd > .dagwick-select.is-set { background-image: none; }
+.dagwick-dd-clear {
+  position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center;
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; cursor: pointer;
+  color: var(--dagwick-muted); background: transparent;
+}
+.dagwick-dd-clear:hover { color: var(--dagwick-text); background: var(--dagwick-surface); }
+.dagwick-dd-clear:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; color: var(--dagwick-text); }
 .dagwick-dd-list {
   position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: max(100%, 240px); max-height: 320px; overflow-y: auto;
   margin: 0; padding: 6px; list-style: none; color: var(--dagwick-text); background: var(--dagwick-bg); outline: none;
@@ -335,6 +351,7 @@ html.dark .dagwick {
 .dagwick-dd-sep { height: 1px; margin: 4px 6px; background: var(--dagwick-border); }
 @media (prefers-reduced-motion: reduce) { .dagwick-dd-list { animation: none; } }
 .dagwick-fleet-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.dagwick-fleet-grid > .dagwick-foot { grid-column: 1; margin-top: 0; }
 .dagwick-toolbar { display: flex; gap: 10px; align-items: center; padding: 10px; border-bottom: 1px solid var(--dagwick-border); background: var(--dagwick-surface); flex-wrap: wrap; }
 .dagwick-search-wrap { position: relative; flex: 0 0 260px; width: 260px; color: var(--dagwick-muted); }
 .dagwick-search-wrap svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
@@ -427,7 +444,7 @@ html.dark .dagwick {
 .dagwick-fx--new-year, .dagwick-fx--birthday { background: radial-gradient(500px 220px at 50% 0%, rgba(192, 132, 252, .16), transparent 70%); }
 .dagwick-fx--language-day { background: radial-gradient(500px 220px at 50% 100%, rgba(251, 191, 36, .12), transparent 70%); }
 .dagwick-fx--diwali { background: radial-gradient(600px 200px at 50% 100%, rgba(245, 158, 11, .22), transparent 70%), linear-gradient(180deg, rgba(76, 29, 149, .22), transparent 90%); }
-.dagwick-fx--lantern-festival { background: radial-gradient(500px 220px at 50% 0%, rgba(220, 38, 38, .2), transparent 70%), linear-gradient(180deg, rgba(30, 27, 75, .3), transparent 90%); }
+.dagwick-fx--lunar-new-year { background: radial-gradient(500px 220px at 50% 0%, rgba(220, 38, 38, .2), transparent 70%), linear-gradient(180deg, rgba(30, 27, 75, .3), transparent 90%); }
 .dagwick-fx--carsema-sor { background: linear-gradient(180deg, rgba(254, 215, 170, .16), transparent 70%); }
 
 .dagwick-flake { position: absolute; top: 0; border-radius: 50%; background: #fff; box-shadow: 0 0 4px rgba(255, 255, 255, .7);
@@ -453,9 +470,9 @@ html:not(.dark) .dagwick-bat svg { filter: none; }
 .dagwick-confetti { position: absolute; top: 0; width: 7px; height: 4px; border-radius: 1px;
   animation-name: dagwick-fall, dagwick-spin; animation-timing-function: linear; animation-iteration-count: infinite; }
 @keyframes dagwick-spin { to { transform: rotate(360deg); } }
-.dagwick-firework { position: absolute; width: 0; height: 0; animation: dagwick-burst 3.3s ease-out infinite; }
-.dagwick-firework i { position: absolute; width: 4px; height: 4px; border-radius: 50%; }
-@keyframes dagwick-burst { 0% { transform: scale(.2); opacity: 0; } 15% { opacity: 1; } 60% { transform: scale(1.2); opacity: .9; } 100% { transform: scale(1.6); opacity: 0; } }
+.dagwick-firework { position: absolute; width: 0; height: 0; animation: dagwick-burst 5.4s ease-out infinite; }
+.dagwick-firework i { position: absolute; left: -1px; top: -9px; width: 2px; height: 18px; border-radius: 2px; }
+@keyframes dagwick-burst { 0% { transform: scale(.2); opacity: 0; } 12% { opacity: 1; } 55% { transform: scale(1.1) translateY(3px); opacity: .85; } 100% { transform: scale(1.25) translateY(8px); opacity: 0; } }
 .dagwick-balloon { position: absolute; bottom: 0; width: 22px; height: 28px; border-radius: 50% 50% 46% 46%; opacity: .85; animation: dagwick-rise linear infinite; }
 .dagwick-balloon::after { content: ""; position: absolute; left: 50%; top: 100%; width: 1px; height: 24px; background: rgba(160, 160, 160, .6); }
 @keyframes dagwick-rise { from { translate: 0 60px; } to { translate: 0 -110cqh; } }

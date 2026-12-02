@@ -91,6 +91,7 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
   );
   const healthy = dist.A + dist.B;
   const acknowledged = dags.reduce((s, d) => s + (d.counts.ack ?? 0), 0);
+  const expiredAcks = dags.reduce((s, d) => s + (d.expired_acks ?? 0), 0);
   const needsCare = dags.length - healthy;
 
   const common = useMemo(() => {
@@ -159,6 +160,9 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
             <Stat value={needsCare} label="need care (C–F)" tone={needsCare ? "fail" : undefined} />
             <Stat value={healthy} label="healthy (A–B)" tone={healthy ? "pass" : undefined} />
             {acknowledged > 0 && <Stat value={acknowledged} label="acknowledged" />}
+            {expiredAcks > 0 && (
+              <Stat value={expiredAcks} label={expiredAcks === 1 ? "ack expired" : "acks expired"} tone="fail" />
+            )}
           </div>
         </div>
         <div className="dagwick-hero-side">
@@ -278,6 +282,11 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
                             : `${d.counts.fail} failing · ${d.counts.warn} to improve`}
                         </span>
                         {d.counts.ack > 0 && <span>{d.counts.ack} acknowledged</span>}
+                        {(d.expired_acks ?? 0) > 0 && (
+                          <span className="dagwick-health-low">
+                            {d.expired_acks} {d.expired_acks === 1 ? "ack" : "acks"} expired
+                          </span>
+                        )}
                         {d.health && d.health.runs > 0 && d.health.success_rate !== null && (
                           <span className={d.health.success_rate < 90 ? "dagwick-health-low" : undefined}>
                             {d.health.success_rate}% of {d.health.runs} runs succeeded
@@ -348,11 +357,12 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
             <p className="dagwick-side-hint dagwick-muted">Click an issue to see which DAGs have it.</p>
           </div>
         </aside>
+        <footer className="dagwick-foot dagwick-muted">
+          {truncated ? `Showing the first ${fleet.length} DAGs. ` : ""}Grades come from each DAG's latest
+          version, plus recent runs for the sensor and late-run checks. Success rates are shown for context and
+          don't change the grade. · {BRAND} {VERSION}
+        </footer>
       </div>
-      <footer className="dagwick-foot dagwick-muted">
-        {truncated ? `Showing the first ${fleet.length} DAGs. ` : ""}Scored automatically from the latest parsed
-        version of each DAG. · {BRAND} {VERSION}
-      </footer>
     </>
   );
 }

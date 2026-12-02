@@ -139,9 +139,9 @@ function Themes({ themes }: { themes: ThemeInfo[] }) {
       )}
 
       <div className="dagwick-theme-list">
-        {/* Ready to apply first, then those coming soon; each group keeps its order. */}
-        {[...themes]
-          .sort((a, b) => Number(comingSoon(a)) - Number(comingSoon(b)))
+        {/* Only themes that can be applied; one coming soon shows up once it's decorated. */}
+        {themes
+          .filter((t) => !comingSoon(t))
           .map((t) => {
             const status = themeStatus(t, themes, choice);
             const on = status === "applied" || status === "showing";
@@ -192,6 +192,8 @@ function Themes({ themes }: { themes: ThemeInfo[] }) {
 function Scene({ id }: { id: string }) {
   if (id === "halloween") return <HalloweenScene />;
   if (id === "christmas") return <SnowScene />;
+  if (id === "newroz") return <NewrozScene />;
+  if (id === "lunar-new-year") return <LanternScene />;
   return <BannerScene id={id} />;
 }
 
@@ -200,11 +202,10 @@ const BANNER_SCENES: Record<string, [string, string]> = {
   newroz: ["#14532d", "#b91c1c"],
   eid: ["#3b2a07", "#a16207"],
   ramadan: ["#0b2a3a", "#134e4a"],
+  "new-year": ["#1e1b4b", "#3730a3"],
   "language-day": ["#422006", "#b45309"],
-  "new-year": ["#1e1b4b", "#6d28d9"],
   birthday: ["#500724", "#be185d"],
   diwali: ["#431407", "#c2410c"],
-  "lantern-festival": ["#450a0a", "#b91c1c"],
   "carsema-sor": ["#14532d", "#dc2626"],
 };
 
@@ -271,6 +272,207 @@ function HalloweenScene() {
       ))}
       <ellipse cx="60" cy="104" rx="90" ry="14" fill="#7c3aed" opacity=".35" />
       <ellipse cx="170" cy="106" rx="80" ry="12" fill="#4c1d95" opacity=".45" />
+    </svg>
+  );
+}
+
+/** Newroz: the Kurdish sun over mountains with bonfires on their peaks. */
+function NewrozScene() {
+  const rays = Array.from({ length: 21 }, (_, i) => {
+    const a = (2 * Math.PI * i) / 21 - Math.PI / 2;
+    const h = Math.PI / 42;
+    const p = (r: number, b: number) => `${(182 + r * Math.cos(b)).toFixed(1)} ${(30 + r * Math.sin(b)).toFixed(1)}`;
+    return `M${p(10, a - h)} L${p(19, a)} L${p(10, a + h)}Z`;
+  }).join(" ");
+  const fires: [number, number][] = [
+    [66, 66],
+    [150, 72],
+  ];
+  return (
+    <svg
+      className="dagwick-theme-scene"
+      viewBox="0 0 220 110"
+      role="img"
+      aria-label="The Kurdish sun over mountains with bonfires and torches"
+    >
+      <defs>
+        <linearGradient id="dagwick-nz-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#0f1f2a" />
+          <stop offset="1" stopColor="#3a2a1c" />
+        </linearGradient>
+        <radialGradient id="dagwick-nz-glow">
+          <stop offset="0" stopColor="#fb923c" stopOpacity=".6" />
+          <stop offset="1" stopColor="#fb923c" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="220" height="110" fill="url(#dagwick-nz-sky)" />
+      {[118, 140, 162].map((a) => {
+        const r = (d: number) => (a + d) * (Math.PI / 180);
+        const p = (d: number) => `${182 + 170 * Math.cos(r(d))} ${30 + 170 * Math.sin(r(d))}`;
+        return <path key={a} d={`M182 30 L${p(-3)} L${p(3)}Z`} fill="#fde68a" opacity=".07" />;
+      })}
+      <circle cx="182" cy="30" r="24" fill="#fde68a" opacity=".12" />
+      <path d={rays} fill="#fbbf24" />
+      <circle cx="182" cy="30" r="8" fill="#fbbf24" />
+      <g fill="none" strokeWidth="1.2" strokeLinecap="round">
+        <path d="M0 70 C24 60 40 52 64 56 S104 72 128 60 S176 44 220 58" stroke="#a7d3c2" opacity=".35" />
+        <path d="M0 84 C20 76 40 70 66 66 S112 80 150 72 S200 82 220 78" stroke="#a7d3c2" opacity=".55" />
+        <path d="M0 98 C30 92 50 86 80 90 S140 100 170 94 S210 92 220 96" stroke="#fbbf24" opacity=".6" />
+      </g>
+      {[
+        [18, 92, "n"],
+        [28, 96, "t"],
+        [200, 94, "n"],
+      ].map(([x, y, kind]) => (
+        <g key={x} transform={`translate(${x} ${y})`}>
+          <path d={`M0 0 V${110 - Number(y)}`} stroke="#4d7c4f" strokeWidth="1.2" />
+          {kind === "t" ? (
+            <path d="M-3 -1 C-4 -6 -2 -8 0 -9 C2 -8 4 -6 3 -1 C2 1 -2 1 -3 -1Z" fill="#dc2626" />
+          ) : (
+            <>
+              <circle r="3.4" fill="#fffdf5" />
+              <circle r="1.4" fill="#f59e0b" />
+            </>
+          )}
+        </g>
+      ))}
+      {fires.map(([x, y]) => (
+        <g key={x} transform={`translate(${x} ${y})`}>
+          <circle cy="-6" r="16" fill="url(#dagwick-nz-glow)" />
+          <path d="M0 0 C-5 -3 -3 -9 0 -15 C3 -9 5 -3 0 0Z" fill="#f97316" />
+          <path d="M0 0 C-3 -2 -2 -6 0 -10 C2 -6 3 -2 0 0Z" fill="#facc15" />
+        </g>
+      ))}
+      {[
+        [80, 40],
+        [140, 48],
+        [60, 30],
+        [120, 56],
+      ].map(([x, y], i) => (
+        <circle key={i} cx={x} cy={y} r="1.2" fill="#fdba74" opacity=".8" />
+      ))}
+      {[
+        [112, 79],
+        [120, 78],
+        [128, 76.5],
+        [136, 75],
+        [143, 73.6],
+      ].map(([x, y]) => (
+        <g key={x}>
+          <circle cx={x} cy={y} r="2.4" fill="#fb923c" opacity=".35" />
+          <circle cx={x} cy={y} r=".7" fill="#ffe3a3" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+/** Lunar New Year: red lanterns on a string, the full moon and rising sky lanterns. */
+function LanternScene() {
+  const hanging: [number, number, number][] = [
+    [30, 22, 1],
+    [72, 34, 0.85],
+    [112, 26, 1.05],
+    [152, 36, 0.9],
+  ];
+  const sky: [number, number, number][] = [
+    [40, 92, 1],
+    [96, 76, 0.75],
+    [150, 96, 0.9],
+    [196, 70, 0.6],
+  ];
+  const stars: [number, number][] = [
+    [18, 40],
+    [58, 58],
+    [92, 44],
+    [140, 60],
+    [168, 50],
+    [206, 56],
+    [120, 16],
+  ];
+  const plum: [number, number, string][] = [
+    [14, 92, "#f48fb1"],
+    [22, 84, "#fbd3df"],
+    [30, 80, "#e0457b"],
+    [40, 77, "#f48fb1"],
+    [12, 82, "#fbd3df"],
+  ];
+  return (
+    <svg
+      className="dagwick-theme-scene"
+      viewBox="0 0 220 110"
+      role="img"
+      aria-label="Red lanterns, sky lanterns and a shooting star under a full moon, with plum blossom"
+    >
+      <defs>
+        <linearGradient id="dagwick-lf-sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#141a33" />
+          <stop offset="1" stopColor="#3a1a1f" />
+        </linearGradient>
+        <radialGradient id="dagwick-lf-red" cx=".45" cy=".45" r=".65">
+          <stop offset="0" stopColor="#ffd59a" />
+          <stop offset=".35" stopColor="#f8613a" />
+          <stop offset=".8" stopColor="#d61f1f" />
+          <stop offset="1" stopColor="#7f1414" />
+        </radialGradient>
+        <radialGradient id="dagwick-lf-halo">
+          <stop offset="0" stopColor="#ffb46b" stopOpacity=".55" />
+          <stop offset="1" stopColor="#ff8a3d" stopOpacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="220" height="110" fill="url(#dagwick-lf-sky)" />
+      <circle cx="186" cy="28" r="22" fill="#ffe7a8" opacity=".12" />
+      <circle cx="186" cy="28" r="12" fill="#f8e3a8" />
+      {stars.map(([x, y]) => (
+        <circle key={`${x}-${y}`} cx={x} cy={y} r=".7" fill="#fff6dc" opacity=".6" />
+      ))}
+      <defs>
+        <linearGradient id="dagwick-lf-tail" x1="1" y1="0" x2="0" y2="0">
+          <stop offset="0" stopColor="#fffbe8" />
+          <stop offset="1" stopColor="#ffd76a" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <g transform="translate(150 46) rotate(24)">
+        <rect x="-34" y="-.6" width="34" height="1.2" rx=".6" fill="url(#dagwick-lf-tail)" />
+        <circle r="3" fill="#fffbe8" opacity=".25" />
+        <circle r="1" fill="#fffbe8" />
+      </g>
+      <path d="M0 8 Q55 26 110 8 T220 8" fill="none" stroke="#5b4630" strokeWidth=".8" />
+      {sky.map(([x, y, s]) => (
+        <g key={x} transform={`translate(${x} ${y}) scale(${s})`}>
+          <circle r="11" fill="url(#dagwick-lf-halo)" />
+          <path d="M-4 -6 Q0 -8 4 -6 L3 4 Q0 5 -3 4Z" fill="#ffc25c" />
+          <ellipse cy="4" rx="3" ry=".8" fill="#fff8dc" />
+        </g>
+      ))}
+      {hanging.map(([x, drop, s]) => (
+        <g key={x} transform={`translate(${x} ${8 + Math.sin((x / 220) * Math.PI * 2) * 4}) scale(${s})`}>
+          <path d={`M0 0 V${drop - 10}`} stroke="#5b4630" strokeWidth=".6" />
+          <g transform={`translate(0 ${drop - 10})`}>
+            <circle cy="9" r="14" fill="url(#dagwick-lf-halo)" />
+            <rect x="-3" y="0" width="6" height="2" rx=".6" fill="#e9b949" />
+            <ellipse cy="9" rx="8" ry="7.2" fill="url(#dagwick-lf-red)" />
+            <rect x="-3.4" y="15.6" width="6.8" height="2" rx=".6" fill="#e9b949" />
+            <path d="M0 17.6 V24" stroke="#c81e1e" strokeWidth="1" />
+          </g>
+        </g>
+      ))}
+      <path
+        d="M0 104 L10 94 L14 84 L24 80 L40 76 M14 84 L12 76"
+        fill="none"
+        stroke="#4a2e26"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {plum.map(([x, y, c]) => (
+        <g key={`${x}-${y}`} transform={`translate(${x} ${y})`}>
+          {[0, 72, 144, 216, 288].map((r) => (
+            <circle key={r} cy="-1.9" r="2" fill={c} transform={`rotate(${r})`} />
+          ))}
+          <circle r=".9" fill="#b3123f" />
+        </g>
+      ))}
     </svg>
   );
 }

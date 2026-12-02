@@ -3,6 +3,7 @@ import { type ReactNode, useMemo, useState } from "react";
 import { fetchScore, useLoad } from "./api";
 import { BRAND, VERSION } from "./brand";
 import { CodeBlock, Empty, Loading, Mascot, ScoreRing, brandEyebrow } from "./components";
+import { checkDocsUrl } from "./checkDocs";
 import { canDispute, disputeUrl } from "./dispute";
 import { RunHealth } from "./RunHealth";
 import { ScoreHistory } from "./ScoreHistory";
@@ -123,6 +124,13 @@ function Report({ report }: { report: ScoreReport }) {
             <Chip status="warn" n={report.counts.warn} label="to improve" />
             <Chip status="fail" n={report.counts.fail} label="failing" />
             {report.counts.ack > 0 && <Chip status="ack" n={report.counts.ack} label="acknowledged" />}
+            {(report.expired_acks ?? 0) > 0 && (
+              <Chip
+                status="warn"
+                n={report.expired_acks ?? 0}
+                label={report.expired_acks === 1 ? "ack expired" : "acks expired"}
+              />
+            )}
           </div>
         </div>
         <div className="dagwick-hero-side">
@@ -195,7 +203,7 @@ function Report({ report }: { report: ScoreReport }) {
         )}
       </section>
       <footer className="dagwick-foot dagwick-muted">
-        {report.points} / {report.max_points} points · scored automatically from the latest parsed version of this DAG · {BRAND} {VERSION}
+        {report.points} / {report.max_points} points · graded from this DAG's latest version and its recent runs · {BRAND} {VERSION}
       </footer>
     </>
   );
@@ -208,6 +216,7 @@ function CheckRow({ check, open, onToggle }: { check: CheckResult; open: boolean
   const [allItems, setAllItems] = useState(false);
   const actionable = Boolean(check.fix);
   const items = allItems ? check.items : check.items.slice(0, MAX_ITEMS);
+  const docsUrl = checkDocsUrl(check);
   return (
     <li
       id={`dagwick-check-${check.id}`}
@@ -238,7 +247,9 @@ function CheckRow({ check, open, onToggle }: { check: CheckResult; open: boolean
         <div className="dagwick-check-msg">{check.message}</div>
         {check.ack_reason && (
           <div className="dagwick-ack">
-            <span className="dagwick-ack-label">Acknowledged</span>
+            <span className="dagwick-ack-label">
+              {check.ack_until ? `Acknowledged until ${check.ack_until}` : "Acknowledged"}
+            </span>
             {check.ack_reason}
           </div>
         )}
@@ -260,22 +271,35 @@ function CheckRow({ check, open, onToggle }: { check: CheckResult; open: boolean
                 )}
               </div>
             )}
+            {check.why && (
+              <div className="dagwick-why">
+                <span className="dagwick-why-label">Why it matters</span>
+                {check.why}
+              </div>
+            )}
             <div className="dagwick-fix">
               <span className="dagwick-fix-label">How to fix</span>
               {check.fix}
               {check.example && <CodeBlock code={check.example} />}
             </div>
-            {canDispute(check) && (
-              <a
-                className="dagwick-dispute"
-                href={disputeUrl(check.id)}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Opens a GitHub issue that names only this check, never your DAG"
-              >
-                Disagree with this check? Open a dispute on GitHub ↗
-              </a>
-            )}
+            <div className="dagwick-links">
+              {docsUrl && (
+                <a className="dagwick-dispute" href={docsUrl} target="_blank" rel="noopener noreferrer">
+                  More about this check ↗
+                </a>
+              )}
+              {canDispute(check) && (
+                <a
+                  className="dagwick-dispute"
+                  href={disputeUrl(check.id)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Opens a GitHub issue that names only this check, never your DAG"
+                >
+                  Disagree with this check? Open a dispute on GitHub ↗
+                </a>
+              )}
+            </div>
           </div>
         )}
       </div>

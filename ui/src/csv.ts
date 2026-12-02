@@ -10,6 +10,7 @@ export const FLEET_COLUMNS = [
   "grade",
   "failing_checks",
   "warning_checks",
+  "expired_acks",
   "runs_30d",
   "success_rate",
 ] as const;
@@ -42,6 +43,7 @@ export function fleetCsv(dags: FleetDag[]): string {
     d.grade,
     ids(d, "fail"),
     ids(d, "warn"),
+    d.expired_acks ?? 0,
     d.health?.runs ?? 0,
     d.health?.success_rate ?? null,
   ]);

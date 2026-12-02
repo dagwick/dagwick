@@ -42,6 +42,7 @@ The response looks like this (one entry per active DAG, up to 2,000;
       "score": 74.5,
       "grade": "C",
       "counts": {"pass": 10, "warn": 1, "fail": 2, "skip": 1, "ack": 0},
+      "expired_acks": 0,
       "is_paused": false,
       "owners": "data-team",
       "tags": ["finance", "team:data"],
@@ -57,6 +58,8 @@ The response looks like this (one entry per active DAG, up to 2,000;
 
 - `issues` lists the checks that fail or warn, worst first. `gain` is how many
   points fixing the check would add.
+- `expired_acks` counts the `# dagwick: ack ... until YYYY-MM-DD` comments
+  whose date has passed. Those checks count again and are in `issues`.
 - `health` covers finished runs in the last 30 days. `success_rate` is a
   percentage, or `null` without runs.
 - The response format may still change before 1.0. Check the changelog when

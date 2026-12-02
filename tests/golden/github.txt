@@ -1,0 +1,6 @@
+::error file=dags/broken.py,title=Dagwick%3A import error::RuntimeError: boom
+::warning file=/elsewhere/vendored.py,line=3,col=1,title=Dagwick DW301 (owner)::vendored: Owner is airflow.%0AFix: Set.
+::error file=dags/orders.py,line=4,col=16,title=Dagwick DW101 (retries)::orders_daily: No task retries.%0AFix: Set retries in default_args. [dagwick fix --unsafe-fixes]
+::warning file=dags/orders.py,line=4,col=17,title=Dagwick DW301 (owner)::orders_daily: Owner is airflow.%0AFix: Set a team.
+::warning file=dags/orders.py,line=9,col=5,title=Dagwick DW502 (naming)::orders_daily: Not snake_case: `load`%0AFix: Rename it.
+::error file=dags/orders.py,line=11,col=6,title=Dagwick DW302 (docs)::orders_hourly: No doc_md.%0AFix: Add doc_md.

@@ -17,13 +17,18 @@ from __future__ import annotations
 
 import inspect
 import logging
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from enum import Enum
 from importlib.metadata import entry_points
-from typing import Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from dagwick.settings import DEFAULT_GRADES, Scoring
+
+if TYPE_CHECKING:
+    from dagwick.acknowledge import Ack
 
 log = logging.getLogger(__name__)
 
@@ -78,6 +83,8 @@ class Context:
     sensor_tasks: tuple[str, ...] | None = None
     sensor_runs: dict[str, tuple[float | None, bool]] | None = None
     default_deferrable: bool = False
+    typical_run_seconds: float | None = None  # median of the DAG's recent successful runs
+    today: date | None = None  # the date acks expire against; None: today
 
 
 @dataclass(frozen=True)
@@ -93,6 +100,10 @@ class CheckSpec:
     acknowledgeable: bool = False
     ack_hint: str = ""
     pack: str = BUILTIN_PACK  # the distribution that registered the check
+    why: str = ""  # the failure the check prevents (dagwick explain, docs, DAG tab)
+    bad: str = ""  # code that breaks the check; ``example`` shows the fix
+    ack_when: str = ""  # when breaking the check on purpose is fine
+    code: str = ""  # the rule code, e.g. DW101; a check pack's check uses its id
 
 
 @dataclass(frozen=True)
@@ -109,11 +120,16 @@ class CheckResult:
     example: str
     ack_reason: str = ""  # why the DAG breaks this check on purpose (status "ack")
     ack_note: str = ""  # why a "# dagwick: ack" comment for this check was ignored
+    ack_until: str = ""  # the last day the ack counts (YYYY-MM-DD), when it has one
+    ack_expired: str = ""  # the date an expired ack ended; the check counts again
     pack: str = BUILTIN_PACK  # the distribution that registered the check
+    why: str = ""  # why the check matters; set only when the check needs work
+    code: str = ""  # the rule code, e.g. DW101
 
 
 _REGISTRY: dict[str, CheckSpec] = {}
 _plugins_loaded = False
+_plugins_lock = threading.RLock()  # one thread imports the packs; the others wait
 _loading_pack: str | None = None  # set while an entry point is being imported
 
 
@@ -135,6 +151,10 @@ def check(
     example: str = "",
     acknowledgeable: bool = False,
     ack_hint: str = "",
+    why: str = "",
+    bad: str = "",
+    ack_when: str = "",
+    code: str = "",
 ) -> Callable[[Callable[[Any], Finding]], Callable[[Any], Finding]]:
     """Register a DAG check.
 
@@ -144,6 +164,11 @@ def check(
     ``# dagwick: ack <id> -- <reason>`` comment; only allow it where there is a
     legitimate reason to break the check. ``ack_hint`` says what the reason must
     explain (for example where failures are alerted instead).
+    ``why`` explains the failure the check prevents, ``bad`` is code that breaks
+    it, and ``ack_when`` says when breaking it on purpose is fine. They are shown
+    by ``dagwick explain``, in the docs and in the DAG tab; all three are optional.
+    ``code`` is the short rule code ``dagwick check`` prints, selects and ignores (for
+    example ``DW101``); it defaults to the check's ``id``.
     A check function takes the DAG, and optionally a :class:`Context` as a
     second parameter.
     Re-registering the same ``id`` replaces the previous check, which lets a
@@ -166,6 +191,10 @@ def check(
             acknowledgeable or bool(ack_hint),
             ack_hint,
             _pack_for(func.__module__),
+            why,
+            bad,
+            ack_when,
+            code or id,
         )
         return func
 
@@ -180,16 +209,23 @@ def load_plugin_checks() -> None:
     global _plugins_loaded, _loading_pack
     if _plugins_loaded:
         return
-    _plugins_loaded = True
-    for ep in entry_points(group=ENTRY_POINT_GROUP):
-        dist = getattr(ep, "dist", None)
-        _loading_pack = getattr(dist, "name", None) or ep.name
+    # Without the lock, a second request arriving while the packs import would see
+    # "loaded", score with only part of the checks, and cache that score.
+    with _plugins_lock:
+        if _plugins_loaded or _loading_pack is not None:
+            return  # loaded meanwhile, or a pack's import called back into us
         try:
-            ep.load()
-        except Exception:
-            log.exception("Failed to load dagwick checks from entry point %s", ep.name)
+            for ep in entry_points(group=ENTRY_POINT_GROUP):
+                dist = getattr(ep, "dist", None)
+                _loading_pack = getattr(dist, "name", None) or ep.name
+                try:
+                    ep.load()
+                except Exception:
+                    log.exception("Failed to load dagwick checks from entry point %s", ep.name)
+                finally:
+                    _loading_pack = None
         finally:
-            _loading_pack = None
+            _plugins_loaded = True
 
 
 def registered_checks() -> list[CheckSpec]:
@@ -235,45 +271,69 @@ def _run_one(spec: CheckSpec, dag: Any, context: Context) -> Finding:
     return finding
 
 
+class _AckOutcome(NamedTuple):
+    status: Status
+    reason: str = ""
+    note: str = ""
+    until: str = ""
+    expired: str = ""
+
+
 def _acknowledge(
-    spec: CheckSpec, status: Status, acks: Mapping[str, str]
-) -> tuple[Status, str, str]:
-    """Apply a ``# dagwick: ack`` comment: (status, ack_reason, ack_note)."""
-    if spec.id not in acks or status not in (Status.FAIL, Status.WARN):
-        return status, "", ""
+    spec: CheckSpec, status: Status, acks: Mapping[str, Ack], today: date
+) -> _AckOutcome:
+    """Apply a ``# dagwick: ack`` comment to a check's status."""
+    ack = acks.get(spec.id)
+    if ack is None or status not in (Status.FAIL, Status.WARN):
+        return _AckOutcome(status)
     if not spec.acknowledgeable:
-        return (
-            status,
-            "",
-            "This check can't be acknowledged, so the dagwick: ack comment is ignored.",
+        return _AckOutcome(
+            status, note="This check can't be acknowledged, so the dagwick: ack comment is ignored."
         )
-    reason = acks[spec.id]
-    if not reason:
+    if not ack.reason:
         need = spec.ack_hint or "why this DAG breaks the check on purpose"
-        return (
+        return _AckOutcome(
             status,
-            "",
-            f"The dagwick: ack comment is ignored: add a reason after -- that says {need}.",
+            note=f"The dagwick: ack comment is ignored: add a reason after -- that says {need}.",
         )
-    return Status.ACK, reason, ""
+    if ack.until is not None and ack.expired(today):
+        ended = ack.until.isoformat()
+        return _AckOutcome(
+            status,
+            note=(
+                f"Ack expired on {ended}, so this check counts again. Fix it, or move "
+                "the until date if the reason still holds."
+            ),
+            expired=ended,
+        )
+    note = ""
+    if ack.bad_dates:
+        note = (
+            f"'until {ack.bad_dates[0]}' is not a date like 2027-03-01, "
+            "so this ack has no end date."
+        )
+    until = ack.until.isoformat() if ack.until else ""
+    return _AckOutcome(Status.ACK, ack.reason, note, until)
 
 
 def score_dag(
     dag: Any, context: Context | None = None, scoring: Scoring | None = None
 ) -> dict[str, Any]:
     """Score a DAG. ``scoring`` defaults to the ``[dagwick]`` settings in airflow.cfg."""
-    from dagwick.acknowledge import acknowledgements
+    from dagwick.acknowledge import ack_comments
     from dagwick.settings import scoring as configured_scoring
 
     scoring = scoring if scoring is not None else configured_scoring()
     context = context or Context()
-    acks = acknowledgements(context.source) if context.source else {}
+    acks = ack_comments(context.source) if context.source else {}
+    today = context.today or date.today()
     results: list[CheckResult] = []
     earned = 0.0
     possible = 0
     for spec, weight in _configured_checks(scoring):
         finding = _run_one(spec, dag, context)
-        status, ack_reason, ack_note = _acknowledge(spec, finding.status, acks)
+        ack = _acknowledge(spec, finding.status, acks, today)
+        status = ack.status
         points = 0.0
         needs_work = status in (Status.FAIL, Status.WARN)
         if status not in (Status.SKIP, Status.ACK):
@@ -292,9 +352,13 @@ def score_dag(
                 points=points,
                 items=list(finding.items) if needs_work else [],
                 example=spec.example if needs_work else "",
-                ack_reason=ack_reason,
-                ack_note=ack_note,
+                ack_reason=ack.reason,
+                ack_note=ack.note,
+                ack_until=ack.until,
+                ack_expired=ack.expired,
                 pack=spec.pack,
+                why=spec.why if needs_work else "",
+                code=spec.code,
             )
         )
 
@@ -307,5 +371,6 @@ def score_dag(
         "points": round(earned, 1),
         "max_points": possible,
         "counts": counts,
+        "expired_acks": sum(bool(r.ack_expired) for r in results),
         "checks": [asdict(r) for r in results],
     }

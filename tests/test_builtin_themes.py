@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import random
-from datetime import date
+import re
+from datetime import date, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -29,6 +30,8 @@ def test_christmas_runs_over_new_year():
     assert CHRISTMAS.active_on(date(2027, 1, 2))
     assert not CHRISTMAS.active_on(date(2026, 12, 17))
     assert not CHRISTMAS.active_on(date(2027, 1, 3))
+    # New Year has no decorations for Airflow, so Christmas snow shows over it.
+    assert pick_theme({}, date(2027, 1, 1)).id == "christmas"
 
 
 def test_pick_theme_by_date_removed_and_applied():
@@ -260,16 +263,23 @@ def test_fixed_dates_in_words():
     assert themes.BY_ID["language-day"].when(date(2026, 1, 1)) == "15 May · every year"
 
 
-def test_overlapping_themes_show_the_earlier_one():
-    # New Year (31 Dec - 2 Jan) falls inside Christmas (18 Dec - 2 Jan).
-    assert pick_theme({}, date(2027, 1, 1)).id == "christmas"
+def test_a_theme_applied_by_hand_wins_over_the_theme_of_the_day():
+    assert pick_theme({APPLIED_COOKIE: "christmas"}, date(2027, 1, 1)).id == "christmas"
+
+
+def test_decorated_themes_never_share_a_day():
+    day = date(2026, 1, 1)
+    while day < date(2028, 1, 1):
+        ready = [t.id for t in themes.THEMES if t.ready and t.active_on(day)]
+        assert len(ready) <= 1, (day, ready)
+        day += timedelta(days=1)
 
 
 def test_banner_only_themes_leave_airflow_untouched():
-    info = themes.BY_ID["newroz"].info(date(2026, 3, 20))
+    info = themes.BY_ID["language-day"].info(date(2026, 5, 15))
     assert info["decorated"] is False and info["active"] is True
-    assert themes.BY_ID["christmas"].info(date(2026, 3, 20))["decorated"] is True
-    res = _airflow()(date(2026, 3, 20)).get("/ui/config")  # Newroz: banner only
+    assert themes.BY_ID["christmas"].info(date(2026, 5, 15))["decorated"] is True
+    res = _airflow()(date(2026, 5, 15)).get("/ui/config")  # Language Day: banner only
     assert res.json()["theme"] is None
 
 
@@ -284,14 +294,20 @@ def test_banner_only_themes_leave_airflow_untouched():
         ("diwali", date(2029, 11, 5), True),
         ("diwali", date(2030, 10, 26), True),
         ("diwali", date(2031, 11, 14), True),
-        # The Lantern Festival: the 15th day of the first Chinese month, one day.
-        ("lantern-festival", date(2026, 3, 3), True),
-        ("lantern-festival", date(2026, 3, 4), False),
-        ("lantern-festival", date(2027, 2, 20), True),
-        ("lantern-festival", date(2028, 2, 9), True),
-        ("lantern-festival", date(2029, 2, 27), True),
-        ("lantern-festival", date(2030, 2, 17), True),
-        ("lantern-festival", date(2031, 2, 6), True),
+        # Lunar New Year: New Year's Eve to the Lantern Festival (the 15th day).
+        ("lunar-new-year", date(2026, 2, 16), True),  # New Year's Eve
+        ("lunar-new-year", date(2026, 2, 15), False),
+        ("lunar-new-year", date(2026, 3, 3), True),  # the Lantern Festival
+        ("lunar-new-year", date(2026, 3, 4), False),
+        ("lunar-new-year", date(2027, 2, 5), True),
+        ("lunar-new-year", date(2027, 2, 20), True),
+        ("lunar-new-year", date(2027, 2, 21), False),
+        ("lunar-new-year", date(2028, 1, 25), True),
+        ("lunar-new-year", date(2028, 2, 9), True),
+        ("lunar-new-year", date(2029, 2, 27), True),
+        ("lunar-new-year", date(2030, 2, 17), True),
+        ("lunar-new-year", date(2031, 1, 22), True),
+        ("lunar-new-year", date(2031, 2, 6), True),
         # Çarşema Sor: the first Wednesday on or after 14 April.
         ("carsema-sor", date(2026, 4, 15), True),
         ("carsema-sor", date(2026, 4, 14), False),
@@ -336,7 +352,7 @@ def test_new_festivals_name_their_calendar():
     assert themes.BY_ID["diwali"].when(today) == (
         "About 27 Oct – 31 Oct 2027 · Hindu calendar, moves each year"
     )
-    assert "Chinese calendar" in themes.BY_ID["lantern-festival"].when(today)
+    assert "Chinese calendar" in themes.BY_ID["lunar-new-year"].when(today)
 
 
 @pytest.mark.parametrize(
@@ -353,3 +369,83 @@ def test_middleware_only_touches_airflows_own_ui_config_route(path, root_path, m
     from dagwick.themes import _is_ui_config
 
     assert _is_ui_config({"path": path, "root_path": root_path}) is matches
+
+
+def test_newroz_dates_and_scene():
+    from dagwick import newroz
+
+    theme = themes.BY_ID["newroz"]
+    assert theme.ready
+    assert theme.active_on(date(2027, 3, 19)) and theme.active_on(date(2027, 3, 23))
+    assert not theme.active_on(date(2027, 3, 24))
+    assert pick_theme({}, date(2027, 3, 21)) is theme
+    css = newroz.global_css()
+    still = css["@media (prefers-reduced-motion: reduce)"]
+    for host in newroz.MOVING:
+        assert "animation" in css[host]
+        assert still[host]["animation"] == "none"
+    layers = {host: style for host, style in css.items() if "zIndex" in style}
+    assert len(layers) >= 5
+    for style in layers.values():  # behind the page: never over Airflow's text or buttons
+        assert style["zIndex"] == "-1" and style["pointerEvents"] == "none"
+    assert newroz.sun_svg(100).count("L") == 2 * newroz.SUN_RAYS  # 21 rays
+    # Every image is still, so the browser draws it once and CSS only moves it.
+    for host, style in css.items():
+        assert "animate" not in json.dumps(style), host
+    assert "#ffe3a3" in newroz.torches_svg()  # the line of torches on the hillside
+    assert len(json.dumps(css)) < 100_000
+    sheets = themes.theme_sheets("newroz")
+    assert "#root::after" in sheets["hide"] and "html::before" in sheets["reset"]
+
+
+def test_lunar_new_year_dates_and_scene():
+    from dagwick import lunar_new_year
+
+    theme = themes.BY_ID["lunar-new-year"]
+    assert theme.ready
+    for day in (date(2027, 2, 5), date(2027, 2, 6), date(2027, 2, 20)):  # eve to day 15
+        assert pick_theme({}, day) is theme  # over Ramadan, which is coming soon
+    assert pick_theme({}, date(2027, 2, 21)) is None
+    css = lunar_new_year.global_css()
+    for host in lunar_new_year.HOSTS:  # all behind the page, out of the mouse's way
+        assert css[host]["zIndex"] == "-1" and css[host]["pointerEvents"] == "none"
+    still = css["@media (prefers-reduced-motion: reduce)"]
+    for host in lunar_new_year.MOVING:
+        assert "animation" in css[host] and still[host]["animation"] == "none"
+    # Every image is still, so the browser draws it once and CSS only moves it.
+    for host, style in css.items():
+        assert "animate" not in json.dumps(style), host
+    frames = css["@keyframes dagwickShooting"]
+    assert len(frames) == 4 * len(lunar_new_year.SHOOTING) + 1 and frames["100%"] == frames["0%"]
+    assert lunar_new_year.string_svg().count("<g id='ln'>") == 1  # drawn once, then reused
+    assert len(json.dumps(css)) < 100_000
+
+
+@pytest.mark.parametrize("name", ["newroz", "lunar_new_year"])
+def test_drawn_themes_come_to_rest(name):
+    # The scene moves for a few minutes after a page loads, then rests, so an Airflow
+    # page left open all day costs nothing; nothing asks the browser to keep layers ready.
+    import importlib
+
+    from dagwick.scene import SETTLE
+
+    css = importlib.import_module(f"dagwick.{name}").global_css()
+    moving = {
+        k: v["animation"] for k, v in css.items() if not k.startswith("@") and "animation" in v
+    }
+    assert moving
+    for host, animation in moving.items():
+        assert "infinite" not in animation and "alternate" not in animation, host
+        duration, runs = re.search(r"([\d.]+)s\b.* (\d+)$", animation).groups()
+        assert SETTLE * 0.7 <= float(duration) * int(runs) <= SETTLE * 1.2, host
+    assert "willChange" not in json.dumps(css)
+
+
+def test_settle_runs_each_animation_for_about_the_settle_time():
+    from dagwick.scene import settle
+
+    css = settle({"a::before": {"animation": "x 0.9s steps(6) infinite"}, "@keyframes x": {}}, 9)
+    assert css["a::before"]["animation"] == "x 0.9s steps(6) 10"
+    assert settle({"b::after": {"animation": "y 300s linear infinite"}}, 9)["b::after"] == {
+        "animation": "y 300s linear 1"  # at least once
+    }

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from datetime import date
 from textwrap import dedent
 
 import pytest
 
 from dagwick import Context
-from dagwick.acknowledge import acknowledgements
+from dagwick.acknowledge import Ack, ack_comments, acknowledgements
 from dagwick.api import fleet_entry
 from dagwick.core import registered_checks, score_dag
 
@@ -13,11 +14,15 @@ from dagwick.core import registered_checks, score_dag
 ACKNOWLEDGEABLE = {
     "catchup",
     "retries",
+    "dynamic_start_date",  # rarely right: say why the start_date can't be fixed
     "max_active_runs",
     "schedule",
+    "depends_on_past",  # each run may have to build on the one before
     "decomposition",
+    "isolated_tasks",  # a task can be independent on purpose (housekeeping, say)
     "retry_alerts",
     "failure_alerts",  # with a reason saying where failures are alerted instead
+    "deadline_alerts",  # with a reason saying how a late run is noticed instead
     "auto_pause",  # with a reason saying what stops the DAG when it keeps failing
     "sensor_slots",  # with a reason saying why the sensor must keep its slot
 }
@@ -133,7 +138,7 @@ def test_only_the_agreed_checks_can_be_acknowledged():
     allowed = {c.id for c in registered_checks() if c.acknowledgeable}
     assert allowed == ACKNOWLEDGEABLE
     hints = {c.id for c in registered_checks() if c.ack_hint}
-    assert hints == {"failure_alerts", "auto_pause", "sensor_slots"}
+    assert hints == {"failure_alerts", "deadline_alerts", "auto_pause", "sensor_slots"}
 
 
 def test_the_acknowledgement_demo_dag_shows_every_case():
@@ -172,3 +177,92 @@ def test_a_long_ack_reason_is_cut_short():
 
     acks = acknowledgements("x = 1  # dagwick: ack retries -- " + "why " * 200 + "\n")
     assert len(acks["retries"]) == MAX_REASON and acks["retries"].endswith("…")
+
+
+# --- acks that expire (#106) ----------------------------------------------------
+
+TODAY = date(2027, 3, 1)
+
+
+def test_reads_an_until_date_off_the_reason():
+    acks = ack_comments(
+        "# dagwick: ack retries -- waiting on idempotent loader, until 2027-03-01\n"
+    )
+    assert acks["retries"] == Ack("waiting on idempotent loader", date(2027, 3, 1))
+
+
+@pytest.mark.parametrize(
+    "tail",
+    ["until 2027-03-01", ", UNTIL 2027-03-01", "; until 2027-03-01.", "until 2027-03-01  "],
+)
+def test_until_is_read_with_or_without_punctuation(tail):
+    acks = ack_comments(f"# dagwick: ack retries -- not idempotent {tail}\n")
+    assert acks["retries"] == Ack("not idempotent", date(2027, 3, 1))
+
+
+def test_until_without_a_date_stays_in_the_reason():
+    acks = ack_comments("# dagwick: ack retries -- no retries until the loader is fixed\n")
+    assert acks["retries"] == Ack("no retries until the loader is fixed")
+
+
+@pytest.mark.parametrize("bad", ["2027-02-30", "2027-3-1", "01/03/2027", "20270301", "Q3-2027"])
+def test_an_invalid_until_date_is_kept_as_a_bad_date(bad):
+    acks = ack_comments(f"# dagwick: ack retries -- not idempotent, until {bad}\n")
+    assert acks["retries"] == Ack("not idempotent", None, (bad,))
+
+
+def test_several_comments_end_on_the_latest_date_unless_one_has_none():
+    dated = (
+        "# dagwick: ack retries -- one, until 2027-01-01\n"
+        "# dagwick: ack retries -- two, until 2027-06-01\n"
+    )
+    assert ack_comments(dated)["retries"].until == date(2027, 6, 1)
+    assert ack_comments(dated + "# dagwick: ack retries -- three\n")["retries"].until is None
+    # A comment without a reason is ignored anyway, so it doesn't remove the end date.
+    assert ack_comments(dated + "# dagwick: ack retries\n")["retries"].until == date(2027, 6, 1)
+
+
+def test_acknowledgements_leaves_out_expired_acks():
+    source = "# dagwick: ack retries -- one, until 2027-03-01\n# dagwick: ack catchup -- two\n"
+    assert dict(acknowledgements(source, today=TODAY)) == {"retries": "one", "catchup": "two"}
+    later = date(2027, 3, 2)
+    assert dict(acknowledgements(source, today=later)) == {"catchup": "two"}
+
+
+def test_an_ack_counts_until_the_end_of_its_date(dim):
+    source = "# dagwick: ack retries -- not idempotent, until 2027-03-01\n"
+    report = score_dag(dim, Context(source=source, today=TODAY))
+    c = by_id(report)["retries"]
+    assert c["status"] == "ack" and c["ack_until"] == "2027-03-01"
+    assert c["ack_reason"] == "not idempotent" and c["ack_note"] == c["ack_expired"] == ""
+    assert report["expired_acks"] == 0
+
+
+def test_an_expired_ack_counts_again_and_says_so(dim):
+    source = "# dagwick: ack retries, catchup -- not idempotent, until 2027-03-01\n"
+    before = score_dag(dim, Context(source=PLAIN))
+    report = score_dag(dim, Context(source=source, today=date(2027, 3, 2)))
+    c = by_id(report)["retries"]
+    assert c["status"] == by_id(before)["retries"]["status"] == "fail"
+    assert c["ack_expired"] == "2027-03-01" and c["ack_reason"] == "" and c["ack_until"] == ""
+    assert c["ack_note"].startswith("Ack expired on 2027-03-01")
+    assert c["fix"] and c["points"] == by_id(before)["retries"]["points"]
+    assert report["score"] == before["score"] and report["counts"]["ack"] == 0
+    assert report["expired_acks"] == 2
+
+    entry = fleet_entry("dim", False, "", report)
+    assert entry["expired_acks"] == 2
+    assert "retries" in {i["id"] for i in entry["issues"]}
+
+
+def test_an_invalid_until_date_warns_and_the_ack_has_no_end(dim):
+    source = "# dagwick: ack retries -- not idempotent, until 2027-02-30\n"
+    c = by_id(score_dag(dim, Context(source=source, today=date(2099, 1, 1))))["retries"]
+    assert c["status"] == "ack" and c["ack_until"] == ""
+    assert "'until 2027-02-30' is not a date" in c["ack_note"]
+
+
+def test_an_expired_ack_on_a_passing_check_changes_nothing(shining):
+    source = "# dagwick: ack retries -- not needed, until 2000-01-01\n"
+    report = score_dag(shining, Context(source=source))
+    assert by_id(report)["retries"]["ack_expired"] == "" and report["expired_acks"] == 0
