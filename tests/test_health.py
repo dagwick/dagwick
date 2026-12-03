@@ -390,25 +390,27 @@ def test_dag_health_reads_flaky_tasks_from_the_database(airflow_db):
 
     def dag_run(run_id, state, days_ago, dag_id="etl"):
         end = NOW - timedelta(days=days_ago)
-        return dict(
-            dag_id=dag_id,
-            run_id=run_id,
-            run_type="scheduled",
-            state=state,
-            start_date=end - timedelta(minutes=5),
-            end_date=end,
-            logical_date=end,
-            data_interval_start=end,
-            data_interval_end=end,
-            run_after=end,
-        )
+        return {
+            "dag_id": dag_id,
+            "run_id": run_id,
+            "run_type": "scheduled",
+            "state": state,
+            "start_date": end - timedelta(minutes=5),
+            "end_date": end,
+            "logical_date": end,
+            "data_interval_start": end,
+            "data_interval_end": end,
+            "run_after": end,
+        }
 
     index_column = "region_index" if "region_index" in TaskInstance.__table__.c else "map_index"
 
     def ti(run_id, task_id, state, days_ago, map_index=-1, try_number=1, dag_id="etl"):
         return {
             index_column: map_index,
-            **dict(dag_id=dag_id, run_id=run_id, task_id=task_id),
+            "dag_id": dag_id,
+            "run_id": run_id,
+            "task_id": task_id,
             "state": state,
             "try_number": try_number,
             "pool": "default_pool",
