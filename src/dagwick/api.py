@@ -90,7 +90,7 @@ class _ScoreCache:
                 self._data.pop(next(iter(self._data)))
             self._data[dag_id] = (dag_hash, report)
 
-    def sensors(self, dag_id: str, dag_hash: str) -> tuple[str, ...] | None | object:
+    def sensors(self, dag_id: str, dag_hash: str) -> tuple[str, ...] | object | None:
         """The sensor task ids remembered for this version, or ``MISSING``."""
         with self._lock:
             hit = self._sensors.get(dag_id)
@@ -138,13 +138,14 @@ def _file_facts(dag_ids: list[str]) -> dict[str, FileFacts]:
                     )
                 ).all()
             )
-            hashes: dict[str, str] = {}
-            for dag_id, code_hash in session.execute(
-                select(DagCode.dag_id, DagCode.source_code_hash)
-                .where(DagCode.dag_id.in_(dag_ids))
-                .order_by(DagCode.last_updated)
-            ).all():
-                hashes[dag_id] = code_hash
+            # Ordered oldest first, so the newest row for a DAG wins.
+            hashes: dict[str, str] = dict(
+                session.execute(
+                    select(DagCode.dag_id, DagCode.source_code_hash)
+                    .where(DagCode.dag_id.in_(dag_ids))
+                    .order_by(DagCode.last_updated)
+                ).all()
+            )
     except Exception:
         log.exception("dagwick: could not read source hashes and parse times")
         return {}
@@ -270,7 +271,7 @@ def _score_by_id(
     dag_id: str,
     dags_in_file: int | None = None,
     facts: FileFacts | None = None,
-    run_seconds: float | None | object = MISSING,
+    run_seconds: float | object | None = MISSING,
 ) -> dict[str, Any] | None:
     from airflow.models.serialized_dag import SerializedDagModel
 

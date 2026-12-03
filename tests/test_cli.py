@@ -70,6 +70,23 @@ def test_import_errors_are_reported_and_exit_with_2(tmp_path):
     assert "1 file failed to load" in out
 
 
+def test_paths_read_as_given_when_the_folder_is_relative(tmp_path, monkeypatch):
+    # Airflow 3.4 joins a relative DAG folder to an import error's path twice
+    # (dags/dags/broken_dag.py), so the file it names doesn't exist.
+    dags = tmp_path / "dags"
+    dags.mkdir()
+    (dags / "broken_dag.py").write_text("from airflow.sdk import DAG\nraise RuntimeError('boom')\n")
+    (dags / "demo_shining_pipeline.py").write_text((DAGS / "demo_shining_pipeline.py").read_text())
+    monkeypatch.chdir(tmp_path)
+    code, out = run("check", "dags/")
+    assert code == LOAD_ERROR
+    assert out.startswith("ERROR  dags/broken_dag.py\n")
+    assert "  demo_shining_pipeline  (dags/demo_shining_pipeline.py)" in out
+
+    code, out = run("check", "dags", "--format", "github")
+    assert out.startswith("::error file=dags/broken_dag.py,")
+
+
 def test_missing_path_is_a_usage_error(tmp_path):
     with pytest.raises(SystemExit) as err:
         run("check", str(tmp_path / "nope.py"))
@@ -93,7 +110,7 @@ def test_acknowledgements_in_the_file_are_honoured(tmp_path):
             """
         )
     )
-    code, out = run("check", str(tmp_path), "--json")
+    _code, out = run("check", str(tmp_path), "--json")
     (report,) = json.loads(out)["dags"]
     assert checks(report)["catchup"]["status"] == "ack"
 
@@ -111,7 +128,7 @@ def test_dag_code_output_does_not_corrupt_json(tmp_path, capsys):
             """
         )
     )
-    code, out = run("check", str(tmp_path), "--json")
+    _code, out = run("check", str(tmp_path), "--json")
     assert json.loads(out)["dags"][0]["dag_id"] == "noisy_dag"
     assert "hello from the DAG file" in capsys.readouterr().err
 
@@ -203,6 +220,30 @@ def test_sarif_format_lists_findings_and_import_errors(tmp_path, monkeypatch):
     }
     assert uris.pop("import_error") == "broken_dag.py"
     assert uris and set(uris.values()) == {"ok_dag.py"}
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "github", "sarif"])
+def test_no_output_format_shows_the_value_of_a_secret(tmp_path, monkeypatch, fmt):
+    fake_key = "AK" + "IA" + "Q" * 16
+    (tmp_path / "leaky_dag.py").write_text(
+        dedent(
+            f"""
+            from datetime import datetime
+
+            from airflow.providers.standard.operators.empty import EmptyOperator
+            from airflow.sdk import DAG
+
+            API_TOKEN = "{fake_key}"
+
+            with DAG("leaky_dag", schedule=None, start_date=datetime(2026, 1, 1)):
+                EmptyOperator(task_id="load")
+            """
+        )
+    )
+    monkeypatch.chdir(tmp_path)
+    _code, out = run("check", ".", "--format", fmt)
+    assert "AWS access key id" in out  # the problem is reported ...
+    assert fake_key not in out  # ... but never its value
 
 
 def test_text_output_says_when_an_ack_expired_or_has_a_bad_date():

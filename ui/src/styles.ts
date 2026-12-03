@@ -134,7 +134,32 @@ html.dark .dagwick {
 .dagwick-htile--pass .dagwick-htile-value { color: var(--dagwick-pass); }
 .dagwick-htile--warn .dagwick-htile-value { color: var(--dagwick-warn); }
 .dagwick-htile--fail .dagwick-htile-value { color: var(--dagwick-fail); }
+.dagwick-failing { margin: 12px 0 0; font-size: 13px; }
+.dagwick-failing-streak { margin: 0 0 6px; color: var(--dagwick-fail); font-weight: 600; }
+.dagwick-failing-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.dagwick-failing-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.dagwick-failing-list code { font-weight: 600; overflow-wrap: anywhere; }
+.dagwick-failing-list a { text-decoration: underline; text-underline-offset: 2px; }
 .dagwick-health-low { color: var(--dagwick-fail); }
+.dagwick-verdict { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.45; color: var(--dagwick-text); background: var(--dagwick-surface); border-left: 4px solid var(--dagwick-border); }
+.dagwick-verdict strong { font-weight: 700; }
+.dagwick-verdict code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--dagwick-bg); border: 1px solid var(--dagwick-border); }
+.dagwick-verdict--pass { background: var(--dagwick-pass-bg); border-left-color: var(--dagwick-pass); }
+.dagwick-verdict--pass strong { color: var(--dagwick-pass); }
+.dagwick-verdict--warn { background: var(--dagwick-warn-bg); border-left-color: var(--dagwick-warn); }
+.dagwick-verdict--warn strong { color: var(--dagwick-warn); }
+.dagwick-verdict--fail { background: var(--dagwick-fail-bg); border-left-color: var(--dagwick-fail); }
+.dagwick-verdict--fail strong { color: var(--dagwick-fail); }
+.dagwick-strip-wrap { margin: 10px 0 0; }
+/* One square per run, oldest first. Failed runs are also taller, so the state is not colour alone. */
+.dagwick-strip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px; list-style: none; margin: 0; padding: 0; }
+.dagwick-strip li { display: flex; }
+.dagwick-run { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--dagwick-border); }
+.dagwick-run--success { background: var(--dagwick-pass); }
+.dagwick-run--failed { height: 16px; background: var(--dagwick-fail); }
+.dagwick-run:hover { opacity: .75; }
+.dagwick-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
+.dagwick-strip-ends { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-top: 4px; }
 /* Equal columns: every card has the same width at any size; a short last row keeps that width. */
 .dagwick-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
 .dagwick-cat { min-width: 0; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
@@ -167,6 +192,7 @@ html.dark .dagwick {
 .dagwick-check-body { flex: 1; min-width: 0; }
 .dagwick-check-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .dagwick-check-title { font-weight: 600; }
+.dagwick-line { margin-left: 8px; font-size: 11px; color: var(--dagwick-muted); white-space: nowrap; }
 .dagwick-tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--dagwick-border); color: var(--dagwick-muted); }
 .dagwick-tag--pack { border-style: dashed; }
 .dagwick-pts { margin-left: auto; font-size: 12px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }

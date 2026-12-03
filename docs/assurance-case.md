@@ -46,6 +46,8 @@ a compromised Airflow itself.
 4. **DAG files → `dagwick check` (CLI only).** The CLI imports DAG files, so
    their code runs, as in Airflow's own DAG processor. It is meant for a
    team's own DAGs in CI; this is stated in the command's help and the README.
+   A baseline file (`--baseline`) is only parsed as JSON: anything that isn't
+   a baseline is refused with a message, before any DAG file is loaded.
 5. **Check packs → Dagwick.** A check pack is a Python package the Airflow
    administrator chose to install, so it has the same trust as any other
    installed package. A failing pack check cannot break the other checks.
@@ -75,9 +77,9 @@ a compromised Airflow itself.
 | Path traversal (CWE-22) | Static files from a fixed allowlist; paths never built from the request | `api.py` `STATIC_FILES` |
 | Cross-site scripting (CWE-79) | React escapes all output; no `innerHTML` or `dangerouslySetInnerHTML`; no third-party scripts or CDNs | `ui/src/` |
 | Information exposure in errors (CWE-209) | Generic message plus a reference id; details only in the server log | `api.py` `_server_error` |
-| Leaking secrets found in DAGs (CWE-200) | The secrets check reports where a secret is, never its value | `checks/_secrets.py`, `tests/test_secrets.py` |
+| Leaking secrets found in DAGs (CWE-200) | The secrets check reports where a secret is, never its value; `dagwick check` output, SARIF fingerprints and baselines included, never copies the line of code | `checks/_secrets.py`, `lint.py`, `tests/test_secrets.py`, `tests/test_cli.py`, `tests/test_baseline.py` |
 | Cross-origin requests (CWE-942) | No CORS headers; the UI fetches same-origin only | `api.py`, `ui/src/api.ts` |
-| Denial of service from crafted input (CWE-400) | DAG id length limits; fuzzing of the DAG-source parser and settings parser | `fuzz/`, `.github/workflows/fuzz.yml` |
+| Denial of service from crafted input (CWE-400) | DAG id length limits; fuzzing of the DAG-source parser, the settings parser and the baseline reader | `fuzz/`, `.github/workflows/fuzz.yml` |
 | Vulnerable or malicious dependencies (CWE-1104, CWE-1357) | No runtime dependencies; Dependabot, OSV and Scorecard on development dependencies; pinned GitHub Actions | `.github/dependabot.yml`, `.github/workflows/` |
 | Tampered releases (CWE-494) | Trusted Publishing, build provenance attestations and Sigstore signatures | [RELEASING.md](../RELEASING.md#verify-a-release) |
 

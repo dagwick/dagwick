@@ -108,6 +108,16 @@ must be dated. The workflow stops if either is wrong.
   files pass the checks in
   [Verify a release](#verify-a-release).
 
+**8. Merge `main` back into `dev`.** Merging the release pull request adds a
+merge commit to `main` that `dev` does not have, so the next `dev` → `main`
+pull request would start out of date. Open a pull request from `main` into
+`dev` and merge it with a **merge commit** (not squash or rebase):
+
+```bash
+gh pr create -B dev -H main --title "Merge main back into dev after 0.2.0" \
+  --body "Brings the release merge commit back into dev."
+```
+
 ## Verify a release
 
 The release workflow signs what it builds in two ways (from 0.3.0):

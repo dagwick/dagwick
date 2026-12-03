@@ -218,6 +218,16 @@ def test_sarif_fingerprints_ignore_measured_values_and_moved_lines():
     assert _fingerprints(moving, before) == _fingerprints(moved, after)
 
 
+def test_sarif_fingerprints_never_hold_source_code():
+    # Code scanning stores the fingerprint, and the line it points at can hold a secret.
+    fake_key = "AK" + "IA" + "Q" * 16
+    source = f'API_TOKEN = "{fake_key}"\nDAG("d")\n'
+    found = ["line 1: AWS access key id", 'line 1: value assigned to "API_TOKEN"']
+    check = _check("hardcoded_secrets", "DW701", "No secrets", "fail", "m", items=found)
+    prints = _fingerprints(source, check)
+    assert prints == ["d/DW701/AWS access key id", 'd/DW701/value assigned to "API_TOKEN"']
+
+
 def test_sarif_fingerprints_stay_unique_for_identical_lines():
     source = 'x = Variable.get("a")\nx = Variable.get("a")\nDAG("d")\n'
     check = _check("v", "DW203", "No Variable.get", "fail", "2 calls.", items=["line 1", "line 2"])

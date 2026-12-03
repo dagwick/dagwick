@@ -120,3 +120,186 @@ def test_fleet_health_degrades_to_nothing_when_the_database_fails(monkeypatch):
 
     monkeypatch.setattr(health, "fleet_success", boom)
     assert api._fleet_health(["a"]) == {}
+
+
+# --- which tasks make the DAG fail (#148) ----------------------------------------
+
+
+def fail(run_id, task_id, days_ago, map_index=-1, try_number=1):
+    return (run_id, task_id, map_index, try_number, NOW - timedelta(days=days_ago))
+
+
+def test_failures_rank_culprit_tasks_and_link_to_the_latest_failed_try():
+    from dagwick.health import failures
+
+    runs = [
+        ("r6", "failed", NOW - timedelta(days=1)),
+        ("r5", "failed", NOW - timedelta(days=2)),
+        ("r4", "success", NOW - timedelta(days=3)),
+        ("r3", "failed", NOW - timedelta(days=4)),
+        ("r2", "failed", NOW - timedelta(days=5)),
+    ]
+    tasks = [
+        fail("r6", "load_orders", 1, try_number=3),
+        fail("r5", "load_orders", 2),
+        fail("r3", "load_orders", 4),
+        fail("r2", "extract_api", 5),
+        fail("r3", "notify", 4),
+    ]
+    result = failures(runs, tasks)
+    top = result["failing_tasks"]
+    assert [t["task_id"] for t in top] == ["load_orders", "notify", "extract_api"]
+    assert top[0] == {
+        "task_id": "load_orders",
+        "failed_runs": 3,
+        "share_pct": 75.0,
+        "streak_runs": 2,
+        "last_failed": (NOW - timedelta(days=1)).isoformat(),
+        "last_run_id": "r6",
+        "last_map_index": None,
+        "last_try_number": 3,
+    }
+    assert result["failing_tasks_total"] == 3
+    assert result["failing_streak"] == {
+        "runs": 2,
+        "since": (NOW - timedelta(days=2)).isoformat(),
+    }
+
+
+def test_failures_count_a_mapped_task_once_per_run_and_keep_its_map_index():
+    from dagwick.health import failures
+
+    runs = [("r2", "failed", NOW - timedelta(days=1)), ("r1", "failed", NOW - timedelta(days=2))]
+    tasks = [
+        fail("r2", "per_file", 1.1, map_index=0),
+        fail("r2", "per_file", 1.0, map_index=7, try_number=2),
+        fail("r2", "per_file", 1.2, map_index=3),
+        fail("r1", "per_file", 2, map_index=1),
+    ]
+    (task,) = failures(runs, tasks)["failing_tasks"]
+    assert task["failed_runs"] == 2 and task["share_pct"] == 100.0
+    assert (task["last_map_index"], task["last_try_number"]) == (7, 2)
+
+
+def test_failures_ignore_tasks_outside_failed_runs_and_show_only_the_top_three():
+    from dagwick.health import TOP_FAILING_TASKS, failures
+
+    runs = [("ok", "success", NOW), ("bad", "failed", NOW - timedelta(days=1))]
+    tasks = [fail("ok", "flaky_but_retried", 0)] + [
+        fail("bad", f"t{i}", 1 + i / 10) for i in range(5)
+    ]
+    result = failures(runs, tasks)
+    assert [t["task_id"] for t in result["failing_tasks"]] == ["t0", "t1", "t2"]
+    assert len(result["failing_tasks"]) == TOP_FAILING_TASKS
+    assert result["failing_tasks_total"] == 5
+    assert result["failing_streak"] is None  # the latest run succeeded
+
+
+def test_failures_without_failed_runs():
+    from dagwick.health import failures
+
+    assert failures([], []) == {
+        "failing_tasks": [],
+        "failing_tasks_total": 0,
+        "failing_streak": None,
+    }
+
+
+@pytest.fixture
+def airflow_db(monkeypatch):
+    """A throwaway SQLite database with Airflow's real tables for this Airflow version."""
+    from contextlib import contextmanager
+
+    from airflow.models import import_all_models
+    from airflow.models.base import Base
+    from airflow.utils import session as airflow_session
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    import_all_models()
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+
+    @contextmanager
+    def create_session():
+        with Session(engine) as session:
+            yield session
+
+    monkeypatch.setattr(airflow_session, "create_session", create_session)
+    yield engine
+    engine.dispose()
+
+
+def test_dag_health_reads_failing_tasks_from_the_database(airflow_db):
+    from airflow.models.dagrun import DagRun
+    from airflow.models.taskinstance import TaskInstance
+    from sqlalchemy import insert
+
+    from dagwick.health import dag_health
+
+    def dag_run(run_id, state, days_ago, dag_id="etl"):
+        end = NOW - timedelta(days=days_ago)
+        return {
+            "dag_id": dag_id,
+            "run_id": run_id,
+            "run_type": "scheduled",
+            "state": state,
+            "start_date": end - timedelta(minutes=5),
+            "end_date": end,
+            "logical_date": end,
+            "data_interval_start": end,
+            "data_interval_end": end,
+            "run_after": end,
+        }
+
+    # Airflow 3.4 stores the map index as ``region_index`` (``map_index`` is a synonym)
+    index_column = "region_index" if "region_index" in TaskInstance.__table__.c else "map_index"
+
+    def ti(run_id, task_id, state, days_ago, map_index=-1, try_number=1, dag_id="etl"):
+        return {
+            index_column: map_index,
+            "dag_id": dag_id,
+            "run_id": run_id,
+            "task_id": task_id,
+            "state": state,
+            "try_number": try_number,
+            "pool": "default_pool",
+            "end_date": NOW - timedelta(days=days_ago),
+        }
+
+    with airflow_db.begin() as conn:
+        conn.execute(
+            insert(DagRun.__table__),
+            [
+                dag_run("r4", "failed", 1),
+                dag_run("r3", "failed", 2),
+                dag_run("r2", "success", 3),
+                dag_run("r1", "failed", 40),  # outside the window
+                dag_run("x1", "failed", 1, dag_id="other"),
+            ],
+        )
+        conn.execute(
+            insert(TaskInstance.__table__),
+            [
+                ti("r4", "load_orders", "failed", 1, try_number=2),
+                ti("r4", "report", "upstream_failed", 1),
+                ti("r3", "split", "failed", 2, map_index=0),
+                ti("r3", "split", "failed", 2, map_index=4),
+                ti("r3", "load_orders", "failed", 2),
+                ti("r2", "load_orders", "success", 3),
+                ti("r1", "old_task", "failed", 40),
+                ti("x1", "elsewhere", "failed", 1, dag_id="other"),
+            ],
+        )
+
+    h = dag_health("etl", now=NOW)
+    assert h["failed"] == 2 and h["succeeded"] == 1
+    tasks = {t["task_id"]: t for t in h["failing_tasks"]}
+    assert set(tasks) == {"load_orders", "split"}  # never upstream_failed, other DAGs or old runs
+    assert tasks["load_orders"]["failed_runs"] == 2
+    assert tasks["load_orders"]["last_run_id"] == "r4"
+    assert tasks["load_orders"]["last_try_number"] == 2
+    assert tasks["split"]["failed_runs"] == 1
+    assert tasks["split"]["last_map_index"] in (0, 4)
+    assert h["failing_streak"]["runs"] == 2
+    assert h["failing_streak"]["since"] == (NOW - timedelta(days=2)).isoformat()

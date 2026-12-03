@@ -11,6 +11,7 @@ Viewers who prefer reduced motion get a still scene.
 
 from __future__ import annotations
 
+import itertools
 import math
 import random
 from typing import Any
@@ -376,7 +377,7 @@ def web_svg(size: int, color: str) -> str:
     for r in rings:
         pts = [at(r * rng.uniform(0.95, 1.05), a) for a in spokes]
         d.append(f"M{pts[0][0]:.1f} {pts[0][1]:.1f}")
-        for (x0, y0), (x1, y1) in zip(pts, pts[1:], strict=False):
+        for (x0, y0), (x1, y1) in itertools.pairwise(pts):
             mx, my = (x0 + x1) / 2, (y0 + y1) / 2
             # sag towards the corner
             cx, cy = size + (mx - size) * 0.82, size + (my - size) * 0.82

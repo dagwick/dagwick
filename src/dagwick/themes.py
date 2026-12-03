@@ -62,7 +62,8 @@ class Theme:
     def active_on(self, day: date) -> bool:
         if self.windows:
             return any(first <= day <= last for first, last in self.windows)
-        assert self.start and self.end
+        if not (self.start and self.end):
+            raise ValueError(f"theme {self.name!r} needs windows or start and end dates")
         v = day.month * 100 + day.day
         a = self.start[0] * 100 + self.start[1]
         b = self.end[0] * 100 + self.end[1]
@@ -87,7 +88,8 @@ class Theme:
                 day(a.month, a.day) if a == b else f"{day(a.month, a.day)} – {day(b.month, b.day)}"
             )
             return f"About {span} {b.year} · {self.calendar}, moves each year"
-        assert self.start and self.end
+        if not (self.start and self.end):
+            raise ValueError(f"theme {self.name!r} needs windows or start and end dates")
         span = (
             day(*self.start) if self.start == self.end else f"{day(*self.start)} – {day(*self.end)}"
         )

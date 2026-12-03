@@ -115,27 +115,30 @@ const health = (over: Partial<RunHealth> = {}): RunHealth => ({
   last_state: "success",
   last_end: "2026-11-09T01:00:00+00:00",
   truncated: false,
+  earlier_median_seconds: null,
+  verdict: { kind: "healthy", label: "Healthy", text: "10 of 10 runs succeeded." },
+  strip: [],
   ...over,
 });
 
 describe("Run health panel", () => {
   it("shows the freshness line", () => {
-    const html = renderToStaticMarkup(<HealthPanel health={health({ freshness: fresh({ stale: true, age_seconds: 3 * DAY }) })} />);
+    const html = renderToStaticMarkup(<HealthPanel dagId="d" health={health({ freshness: fresh({ stale: true, age_seconds: 3 * DAY }) })} />);
     expect(html).toContain("dagwick-health-fresh--fail");
     expect(html).toContain("Stale: last success 3 days ago; it runs daily.");
   });
 
   it("shows staleness even when no run finished in the window", () => {
     const html = renderToStaticMarkup(
-      <HealthPanel health={health({ runs: 0, freshness: fresh({ stale: true, age_seconds: 40 * DAY, missed_runs: 29 }) })} />,
+      <HealthPanel dagId="d" health={health({ runs: 0, freshness: fresh({ stale: true, age_seconds: 40 * DAY, missed_runs: 29 }) })} />,
     );
     expect(html).toContain("Stale: last success 40 days ago");
     expect(html).toContain("No finished runs");
   });
 
   it("leaves the line out when the server did not send freshness", () => {
-    expect(renderToStaticMarkup(<HealthPanel health={health()} />)).not.toContain("dagwick-health-fresh");
-    expect(renderToStaticMarkup(<HealthPanel health={health({ freshness: null })} />)).not.toContain(
+    expect(renderToStaticMarkup(<HealthPanel dagId="d" health={health()} />)).not.toContain("dagwick-health-fresh");
+    expect(renderToStaticMarkup(<HealthPanel dagId="d" health={health({ freshness: null })} />)).not.toContain(
       "dagwick-health-fresh",
     );
   });

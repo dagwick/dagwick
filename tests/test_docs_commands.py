@@ -32,16 +32,28 @@ def documented_commands() -> list[tuple[str, str]]:
     return found
 
 
-def hooks() -> dict[str, list[str]]:
-    """id -> the command line pre-commit runs (entry + args), read without a YAML parser."""
-    found: dict[str, list[str]] = {}
+def _args(text: str) -> list[str]:
+    return [a.strip() for a in text.split(",")]
+
+
+def hooks() -> dict[str, tuple[list[str], list[str]]]:
+    """id -> (entry, args) of each hook, read without a YAML parser."""
+    found: dict[str, tuple[list[str], list[str]]] = {}
     for entry in HOOKS.read_text(encoding="utf-8").split("- id: ")[1:]:
         hook_id, _, body = entry.partition("\n")
         command = shlex.split(re.search(r"^\s*entry: (.+)$", body, re.MULTILINE).group(1))
         args = re.search(r"^\s*args: \[(.*)\]$", body, re.MULTILINE)
-        if args:
-            command += [a.strip() for a in args.group(1).split(",")]
-        found[hook_id.strip()] = command
+        found[hook_id.strip()] = (command, _args(args.group(1)) if args else [])
+    return found
+
+
+def documented_hook_args() -> list[tuple[str, str, list[str]]]:
+    """(doc, hook id, args) for each hook the docs show with args of its own."""
+    found = []
+    for doc in DOCS:
+        for block in _shell_blocks(doc.read_text(encoding="utf-8")):
+            for hook_id, args in re.findall(r"- id: ([\w-]+)[^\n]*\n\s*args: \[(.*?)\]", block):
+                found.append((doc.name, hook_id, _args(args)))
     return found
 
 
@@ -58,10 +70,17 @@ def test_documented_command_is_valid(doc, line):
     build_parser().parse_args(argv[1:])  # argparse exits on an invalid command line
 
 
-@pytest.mark.parametrize(("hook_id", "command"), hooks().items())
-def test_pre_commit_hook_is_valid(hook_id, command):
-    assert command[0] == "dagwick"
-    build_parser().parse_args([*command[1:], "dag.py"])  # pre-commit appends the files
+@pytest.mark.parametrize(("hook_id", "hook"), hooks().items())
+def test_pre_commit_hook_is_valid(hook_id, hook):
+    entry, args = hook
+    assert entry[0] == "dagwick"
+    build_parser().parse_args([*entry[1:], *args, "dag.py"])  # pre-commit appends the files
+
+
+@pytest.mark.parametrize(("doc", "hook_id", "args"), documented_hook_args())
+def test_documented_hook_args_are_valid(doc, hook_id, args):
+    entry, _ = hooks()[hook_id]  # args in .pre-commit-config.yaml replace the hook's own
+    build_parser().parse_args([*entry[1:], *args, "dag.py"])
 
 
 def test_documented_hooks_exist():

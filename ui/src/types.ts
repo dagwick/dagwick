@@ -24,6 +24,8 @@ export interface CheckResult {
   pack?: string;
   /** Why the check matters; set when the check needs work (older servers omit it). */
   why?: string;
+  /** The line of the DAG file to look at; set when the check needs work and the line is known. */
+  line?: number | null;
 }
 
 export interface ScoreReport {
@@ -59,8 +61,56 @@ export interface RunHealth {
   last_state: string | null;
   last_end: string | null;
   truncated: boolean;
+  earlier_median_seconds: number | null;
+  verdict: Verdict;
+  strip: StripRun[];
+  /** The tasks behind the failed runs, most failures first (top 3). */
+  failing_tasks?: FailingTask[];
+  /** How many distinct tasks failed in the window (may exceed ``failing_tasks.length``). */
+  failing_tasks_total?: number;
+  /** Set while the latest runs are failing: how many in a row and since when. */
+  failing_streak?: FailingStreak | null;
   /** Missing on older servers; null when it could not be read. */
   freshness?: Freshness | null;
+}
+
+export type VerdictKind = "not_enough" | "healthy" | "flaky" | "broken" | "stale" | "failed" | "slower";
+
+/** One line that says what the run health numbers mean; task names are in `backticks`. */
+export interface Verdict {
+  kind: VerdictKind;
+  label: string;
+  text: string;
+}
+
+/** One square of the run strip: a finished run in the window, oldest first. */
+export interface StripRun {
+  run_id: string;
+  state: string;
+  end: string | null;
+  failed_task: string | null;
+}
+
+/** A task that ended ``failed`` (not ``upstream_failed``) in failed runs of the window. */
+export interface FailingTask {
+  task_id: string;
+  /** Failed runs this task failed in (a mapped task counts once per run). */
+  failed_runs: number;
+  /** ``failed_runs`` as a share of all failed runs, 0–100. */
+  share_pct: number;
+  /** How many runs of the current failing streak this task failed in. */
+  streak_runs: number;
+  last_failed: string | null;
+  last_run_id: string;
+  /** Map index of the latest failed try, or null for an unmapped task. */
+  last_map_index: number | null;
+  last_try_number: number | null;
+}
+
+export interface FailingStreak {
+  runs: number;
+  /** When the oldest run of the streak ended. */
+  since: string | null;
 }
 
 export type NoScheduleReason = "manual" | "once" | "continuous" | "assets" | "unsupported";

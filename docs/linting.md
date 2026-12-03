@@ -36,7 +36,8 @@ dagwick check dags/my_dag.py --json   # the full report as JSON (same as --forma
 
 Each problem comes with how to fix it. Problems `dagwick fix` can fix are
 marked `[dagwick fix]`, or `[dagwick fix --unsafe-fixes]` when the fix changes
-what the DAG does.
+what the DAG does. In a repository that already has many problems, record them
+in a [baseline](#adopt-it-in-an-existing-repository) and fail only on new ones.
 
 ## Understand a check
 
@@ -97,9 +98,9 @@ says whether one can and when it is fine. See
 
 | Code | `dagwick check` | `dagwick fix` | `dagwick explain` |
 | --- | --- | --- | --- |
-| `0` | All DAGs at or above `--min-grade` (with any `--format`) | Nothing to fix, or `--write` fixed it | Explained |
-| `1` | A DAG is below `--min-grade` | There is something to fix (without `--write`) | |
-| `2` | A file failed to load | A file couldn't be read or parsed | Unknown check |
+| `0` | All DAGs at or above `--min-grade`, and no new problem with `--baseline` (with any `--format`) | Nothing to fix, or `--write` fixed it | Explained |
+| `1` | A DAG is below `--min-grade`, or a problem is not in the `--baseline` | There is something to fix (without `--write`) | |
+| `2` | A file failed to load, or the baseline can't be read or written | A file couldn't be read or parsed | Unknown check |
 
 ## pre-commit
 
@@ -114,6 +115,8 @@ says whether one can and when it is fine. See
 
 The hooks use `language: system`, so run pre-commit from an environment where
 Airflow and Dagwick are installed. `dagwick-fix` needs Dagwick newer than 0.3.0.
+In a repository with a [baseline](#adopt-it-in-an-existing-repository), give
+the `dagwick` hook `args: [--baseline, dagwick-baseline.json]` instead.
 
 ## GitHub Actions
 
@@ -202,18 +205,64 @@ repository.
 
 ## Adopt it in an existing repository
 
-A repository with many DAGs rarely passes on the first run. A gentle start:
+A repository with many DAGs rarely passes on the first run. Record the
+problems it has today in a baseline, and fail only on new ones:
 
-1. Run `dagwick fix dags/ --write` once and commit the safe fixes on their own.
-2. Run `dagwick check dags/` and look at the most common problems. The fleet
-   page in Airflow shows the same, across all DAGs.
-3. Start CI at `--min-grade F` or `D`, so only the worst DAGs fail, and raise it
-   as the DAGs improve.
-4. Acknowledge the checks that are broken on purpose, with a reason, instead of
-   disabling them for everyone.
-5. If a check doesn't fit your team, turn it off or change its weight in
+```bash
+dagwick fix dags/ --write                                   # apply the safe fixes first
+dagwick check dags/ --write-baseline dagwick-baseline.json  # record what is left
+dagwick check dags/ --baseline dagwick-baseline.json        # from now on, only new problems
+```
+
+Commit the safe fixes, then `dagwick-baseline.json`. With `--baseline`,
+`dagwick check` shows only the problems that are not in the file, and exits
+with 1 if there are any. It works with every `--format`.
+
+- **Editing a file doesn't break it.** A problem is matched by its DAG, its
+  check and what it is about (a task, an import, the kind of secret), never by
+  line number. A problem every task has, like "no task retries", covers each
+  task, so fixing some of them is never a new problem.
+- **It only shrinks.** When a problem in the baseline is fixed, `dagwick check
+  --baseline` lists it as one that can be removed. To update the file, run the
+  same command with `--write-baseline` instead. It rewrites the problems of the
+  DAGs it checks and keeps the rest, so a run on one file changes only that
+  file's DAGs.
+- **It is easy to review.** The file is sorted JSON with one problem per line.
+  A line added to it is a problem someone chose to keep, and it shows in the
+  pull request.
+
+In the [GitHub Actions](#github-actions) workflow, the last step becomes:
+
+```yaml
+      - name: No new problems
+        run: dagwick check dags/ --baseline dagwick-baseline.json --format github
+```
+
+New problems are annotated on the pull request, and fixed ones are listed in a
+notice in the run summary. In [pre-commit](#pre-commit), give the `dagwick`
+hook the baseline instead of a grade:
+
+```yaml
+    - id: dagwick
+      args: [--baseline, dagwick-baseline.json]
+```
+
+pre-commit passes only the changed files, so only their DAGs are compared.
+`--baseline` needs Dagwick newer than 0.3.0.
+
+Then work through the baseline:
+
+1. Look at the most common problems in it. The fleet page in Airflow shows
+   the same, across all DAGs.
+2. Acknowledge the checks that are broken on purpose, with a reason, instead
+   of keeping them in the baseline.
+3. If a check doesn't fit your team, turn it off or change its weight in
    [`[dagwick]` settings](checks.md#tune-the-scoring). `dagwick check` reads
    the same `airflow.cfg` as the UI.
+
+Without a baseline, start CI at `--min-grade F` or `D`, so only the worst DAGs
+fail, and raise it as the DAGs improve. Both work together: with `--baseline`
+and `--min-grade`, a new problem or a DAG below the grade fails the run.
 
 ## Dagwick and Ruff
 

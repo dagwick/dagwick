@@ -1,9 +1,11 @@
 name: CodeQL
 
 # Every pull request gets this check, docs-only ones included, so it can be a
-# required status check (OpenSSF Scorecard: CI-Tests and SAST).
+# required status check (OpenSSF Scorecard: CI-Tests and SAST). It also runs on
+# merge_group, so the merge queue tests each PR on top of the latest base.
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
     paths-ignore: ["**.md", "docs/**", "LICENSE"]

@@ -183,6 +183,9 @@ dagwick explain retries             # why a check exists, with bad and good code
   to their new path, and with `--unsafe-fixes` adds missing retries. Without
   `--write` it only shows the diff.
 - `dagwick explain` needs neither Airflow nor your DAGs.
+- In a repository with many DAGs, `dagwick check dags/ --write-baseline
+  dagwick-baseline.json` records today's problems, and `--baseline
+  dagwick-baseline.json` then fails only on new ones.
 
 pre-commit:
 

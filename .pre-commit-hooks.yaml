@@ -1,6 +1,6 @@
 - id: dagwick
   name: dagwick
-  description: Grade changed Airflow DAG files and fail below a minimum grade.
+  description: Grade changed Airflow DAG files and fail below a minimum grade, or with --baseline on problems that are not in the baseline.
   entry: dagwick check
   args: [--min-grade, D]
   language: system
