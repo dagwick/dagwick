@@ -170,3 +170,59 @@ export interface FleetReport {
 export interface PluginProps {
   dagId?: string;
 }
+
+/** One task of the run shown on the critical path chart (#170). Times are seconds after the run's start. */
+export interface CriticalPathTask {
+  task_id: string;
+  group: string | null;
+  start: number;
+  end: number;
+  /** Waiting before its first start (scheduling + queue); null when unknown. */
+  waiting: number | null;
+  /** Tries that failed before the final one, as [start, end]. */
+  failed: [number, number][];
+  /** From a failed try's end to the next try's start: retry_delay, then waiting to start again. */
+  between_tries: [number, number][];
+  /** Time spent deferred or between a sensor's pokes, as [start, end]. */
+  gaps: [number, number][];
+  tries: number;
+  /** Map indexes, for a mapped task. */
+  mapped: number | null;
+  /** The instance and try the bar links to. */
+  map_index: number;
+  try_number: number;
+  state: string | null;
+  /** On this run's critical path. */
+  on_path: boolean;
+  /** On this run's path, or on the path in at least half the runs. */
+  critical: boolean;
+  on_path_pct: number;
+  /** Seconds it could have run longer without delaying the run; null on the path. */
+  slack: number | null;
+  setup: boolean;
+  teardown: boolean;
+}
+
+export interface CriticalPathTakeaway {
+  kind: "longest_on_path" | "longest_off_path" | "longest_sometimes_on_path";
+  task_id: string;
+  share_pct: number;
+  /** One sentence, task names in backticks. */
+  text: string;
+}
+
+/** The "critical_path" section of the Run reliability response (#170). */
+export interface CriticalPath {
+  run_id: string | null;
+  start: string | null;
+  duration_seconds: number | null;
+  version: string | null;
+  /** No run succeeded in the last 7 days, so the run comes from the whole window. */
+  fallback: boolean;
+  /** Successful runs "% of runs on the path" is based on. */
+  runs: number;
+  path: string[];
+  tasks: CriticalPathTask[];
+  takeaway: CriticalPathTakeaway | null;
+  reason: "no_successful_runs" | null;
+}

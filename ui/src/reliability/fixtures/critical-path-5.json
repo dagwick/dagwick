@@ -1,0 +1,138 @@
+{
+  "run_id": "scheduled__2026-11-30T00:00:00+00:00",
+  "start": "2026-11-30T06:00:00+00:00",
+  "duration_seconds": 262.0,
+  "version": null,
+  "fallback": false,
+  "runs": 3,
+  "path": [
+    "extract",
+    "transform_orders",
+    "load",
+    "notify"
+  ],
+  "tasks": [
+    {
+      "task_id": "extract",
+      "group": null,
+      "start": 2.0,
+      "end": 40.0,
+      "waiting": 2.0,
+      "failed": [],
+      "between_tries": [],
+      "gaps": [],
+      "tries": 1,
+      "mapped": null,
+      "map_index": -1,
+      "try_number": 1,
+      "state": "success",
+      "on_path": true,
+      "critical": true,
+      "on_path_pct": 100.0,
+      "slack": null,
+      "setup": false,
+      "teardown": false
+    },
+    {
+      "task_id": "enrich_geo",
+      "group": null,
+      "start": 43.0,
+      "end": 183.0,
+      "waiting": 2.0,
+      "failed": [],
+      "between_tries": [],
+      "gaps": [],
+      "tries": 1,
+      "mapped": null,
+      "map_index": -1,
+      "try_number": 1,
+      "state": "success",
+      "on_path": false,
+      "critical": false,
+      "on_path_pct": 0.0,
+      "slack": 17.0,
+      "setup": false,
+      "teardown": false
+    },
+    {
+      "task_id": "transform_orders",
+      "group": null,
+      "start": 71.0,
+      "end": 200.0,
+      "waiting": 30.0,
+      "failed": [
+        [
+          71.0,
+          90.0
+        ]
+      ],
+      "between_tries": [
+        [
+          90.0,
+          102.0
+        ]
+      ],
+      "gaps": [],
+      "tries": 2,
+      "mapped": null,
+      "map_index": -1,
+      "try_number": 2,
+      "state": "success",
+      "on_path": true,
+      "critical": true,
+      "on_path_pct": 100.0,
+      "slack": null,
+      "setup": false,
+      "teardown": false
+    },
+    {
+      "task_id": "load",
+      "group": null,
+      "start": 203.0,
+      "end": 250.0,
+      "waiting": 2.0,
+      "failed": [],
+      "between_tries": [],
+      "gaps": [],
+      "tries": 1,
+      "mapped": null,
+      "map_index": -1,
+      "try_number": 1,
+      "state": "success",
+      "on_path": true,
+      "critical": true,
+      "on_path_pct": 100.0,
+      "slack": null,
+      "setup": false,
+      "teardown": false
+    },
+    {
+      "task_id": "notify",
+      "group": null,
+      "start": 253.0,
+      "end": 258.0,
+      "waiting": 2.0,
+      "failed": [],
+      "between_tries": [],
+      "gaps": [],
+      "tries": 1,
+      "mapped": null,
+      "map_index": -1,
+      "try_number": 1,
+      "state": "success",
+      "on_path": true,
+      "critical": true,
+      "on_path_pct": 100.0,
+      "slack": null,
+      "setup": false,
+      "teardown": false
+    }
+  ],
+  "takeaway": {
+    "kind": "longest_off_path",
+    "task_id": "enrich_geo",
+    "share_pct": 53,
+    "text": "`enrich_geo` is the longest task but off the critical path: optimising it saves 0 s."
+  },
+  "reason": null
+}

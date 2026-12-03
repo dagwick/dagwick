@@ -41,6 +41,8 @@ export const STYLES = `
   --dagwick-smoke-lo: #9ba0b3;
   --dagwick-smoke-ink: #394056;
   --dagwick-shadow: rgba(60, 40, 20, 0.12);
+  /* Bars off the critical path: 3:1 on bg and surface, like any graphic (WCAG 1.4.11). */
+  --dagwick-neutral: #848993;
   color: var(--dagwick-text);
   font: inherit;
   padding: 8px 4px 24px;
@@ -65,6 +67,7 @@ html.dark .dagwick {
   --dagwick-accent: #fbbf24;
   --dagwick-accent-text: #fbbf24;
   --dagwick-shadow: rgba(0, 0, 0, 0.35);
+  --dagwick-neutral: #6f7582;
   --dagwick-spark: #fde68a;
   --dagwick-moon: #fde68a;
   --dagwick-wax-edge: transparent;
@@ -150,6 +153,45 @@ html.dark .dagwick {
 .dagwick-verdict--warn strong { color: var(--dagwick-warn); }
 .dagwick-verdict--fail { background: var(--dagwick-fail-bg); border-left-color: var(--dagwick-fail); }
 .dagwick-verdict--fail strong { color: var(--dagwick-fail); }
+/* Run reliability: critical path (#170). Rows are links (keyboard, click to the task
+   instance); bars are SVG in % units, so dots stay round at any width. Critical bars use
+   the text colour (dark in light mode, light in dark mode), the rest a neutral grey. */
+.dagwick-cp { margin: 16px 0; position: relative; }
+.dagwick-cp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dagwick-cp-head .dagwick-muted { font-size: 12px; }
+.dagwick-cp-takeaway { margin: 6px 0 10px; font-size: 13px; line-height: 1.45; }
+.dagwick-cp-takeaway code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-cp-defs { position: absolute; }
+.dagwick-cp-chart { display: grid; gap: 1px; }
+.dagwick-cp-row { position: relative; display: grid; grid-template-columns: minmax(96px, 32%) 1fr; align-items: center; gap: 10px; padding: 2px 6px; border-radius: 6px; color: inherit; text-decoration: none; font-size: 12px; cursor: pointer; list-style: none; }
+.dagwick-cp-row::-webkit-details-marker { display: none; }
+.dagwick-cp-row:hover, .dagwick-cp-row:focus-visible { background: var(--dagwick-surface); }
+.dagwick-cp-row:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-cp-name { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--dagwick-muted); }
+.dagwick-cp-row--critical .dagwick-cp-name { color: var(--dagwick-text); font-weight: 600; }
+.dagwick-cp-id { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dagwick-cp-tag { flex: none; font-size: 10px; font-weight: 500; line-height: 1.4; padding: 0 5px; border-radius: 4px; border: 1px solid var(--dagwick-border); color: var(--dagwick-muted); }
+.dagwick-cp-caret { flex: none; display: inline-block; font-size: 10px; transition: transform .15s; }
+.dagwick-cp-fold[open] > summary .dagwick-cp-caret { transform: rotate(90deg); }
+.dagwick-cp-folded { display: grid; gap: 1px; margin: 1px 0 4px 14px; padding-left: 6px; border-left: 2px solid var(--dagwick-border); }
+.dagwick-cp-track { display: block; overflow: visible; }
+.dagwick-cp-bar, .dagwick-cp-gap { fill: var(--dagwick-neutral); }
+.dagwick-cp-bar--critical { fill: var(--dagwick-text); }
+.dagwick-cp-gap { opacity: .4; }
+.dagwick-cp-fail { fill: var(--dagwick-fail); }
+.dagwick-cp-retry { fill: var(--dagwick-warn); stroke: var(--dagwick-bg); stroke-width: 1.5; }
+.dagwick-hatch-bg { fill: var(--dagwick-warn-bg); }
+.dagwick-hatch-line { stroke: var(--dagwick-warn); stroke-width: 2; }
+.dagwick-cp-tip { display: none; position: absolute; z-index: 3; top: calc(100% + 2px); left: 32%; width: max-content; max-width: min(340px, 68%); padding: 6px 9px; border-radius: 8px; border: 1px solid var(--dagwick-border); background: var(--dagwick-bg); box-shadow: 0 6px 18px var(--dagwick-shadow); font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--dagwick-text); white-space: normal; pointer-events: none; }
+.dagwick-cp-tip > * { display: block; }
+.dagwick-cp-tip code { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 2px; }
+.dagwick-cp-row:hover > .dagwick-cp-tip, .dagwick-cp-row:focus-visible > .dagwick-cp-tip { display: block; }
+.dagwick-cp-axis { display: grid; grid-template-columns: minmax(96px, 32%) 1fr; gap: 10px; padding: 2px 6px 0; font-size: 11px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }
+.dagwick-cp-ticks { display: flex; justify-content: space-between; border-top: 1px solid var(--dagwick-border); padding-top: 2px; }
+.dagwick-cp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11px; color: var(--dagwick-muted); }
+.dagwick-cp-legend li { display: flex; align-items: center; gap: 5px; }
+.dagwick-swatch { flex: none; }
+@media (prefers-reduced-motion: reduce) { .dagwick-cp-caret { transition: none; } }
 .dagwick-strip-wrap { margin: 10px 0 0; }
 /* One square per run, oldest first. Failed runs are also taller, so the state is not colour alone. */
 .dagwick-strip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px; list-style: none; margin: 0; padding: 0; }
