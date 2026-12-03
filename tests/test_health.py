@@ -303,3 +303,153 @@ def test_dag_health_reads_failing_tasks_from_the_database(airflow_db):
     assert tasks["split"]["last_map_index"] in (0, 4)
     assert h["failing_streak"]["runs"] == 2
     assert h["failing_streak"]["since"] == (NOW - timedelta(days=2)).isoformat()
+
+
+# --- tasks that only succeed after a retry (#150) ---------------------------------
+
+
+def retry(run_id, task_id, days_ago, map_index=-1, try_number=2):
+    return (run_id, task_id, map_index, try_number, NOW - timedelta(days=days_ago))
+
+
+def test_flakiness_ranks_retried_tasks_and_links_to_the_failed_try():
+    from dagwick.health import flakiness
+
+    runs = [(f"r{i}", "success", "v1") for i in range(4, 0, -1)]
+    retried = [
+        retry("r4", "call_api", 1, try_number=3),
+        retry("r2", "call_api", 3),
+        retry("r1", "call_api", 4),
+        retry("r3", "load", 2),
+        retry("gone", "load", 50),  # not a finished run in the window
+    ]
+    result = flakiness(runs, retried)
+    assert [t["task_id"] for t in result["flaky_tasks"]] == ["call_api", "load"]
+    assert result["flaky_tasks"][0] == {
+        "task_id": "call_api",
+        "retried_runs": 3,
+        "share_pct": 75.0,
+        "last_retried": (NOW - timedelta(days=1)).isoformat(),
+        "last_run_id": "r4",
+        "last_map_index": None,
+        "failed_try_number": 2,  # the try before the one that succeeded
+    }
+    assert result["flaky_tasks"][1]["retried_runs"] == 1
+    assert result["flaky_tasks_total"] == 2
+    assert result["flaky_runs"] == []
+
+
+def test_flakiness_counts_a_mapped_task_once_per_run_and_caps_the_list():
+    from dagwick.health import TOP_FLAKY_TASKS, flakiness
+
+    runs = [("r2", "success", None), ("r1", "failed", None)]
+    retried = [
+        retry("r2", "per_file", 1.2, map_index=0),
+        retry("r2", "per_file", 1.0, map_index=5, try_number=4),
+        retry("r1", "per_file", 2, map_index=1),
+    ] + [retry("r1", f"t{i}", 2 + i / 10) for i in range(4)]
+    result = flakiness(runs, retried)
+    top = result["flaky_tasks"][0]
+    assert top["task_id"] == "per_file" and top["retried_runs"] == 2
+    assert (top["last_map_index"], top["failed_try_number"]) == (5, 3)
+    assert len(result["flaky_tasks"]) == TOP_FLAKY_TASKS
+    assert result["flaky_tasks_total"] == 5
+
+
+def test_flaky_runs_failed_then_passed_with_the_same_code():
+    from dagwick.health import flakiness
+
+    runs = [
+        ("r6", "success", "v2"),
+        ("r5", "failed", "v1"),  # the next run had new code: a fix, not flakiness
+        ("r4", "success", "v1"),
+        ("r3", "failed", "v1"),  # flaky: the next run passed on the same version
+        ("r2", "failed", "v1"),  # followed by a failure
+        ("r1", "success", "v1"),
+    ]
+    assert flakiness(runs, [])["flaky_runs"] == ["r3"]
+    assert flakiness([("r1", "failed", "v1")], [])["flaky_runs"] == []  # newest run
+
+
+def test_flakiness_without_runs():
+    from dagwick.health import flakiness
+
+    assert flakiness([], [retry("r1", "x", 1)]) == {
+        "flaky_tasks": [],
+        "flaky_tasks_total": 0,
+        "flaky_runs": [],
+    }
+
+
+def test_dag_health_reads_flaky_tasks_from_the_database(airflow_db):
+    from airflow.models.dagrun import DagRun
+    from airflow.models.taskinstance import TaskInstance
+    from sqlalchemy import insert
+
+    from dagwick.health import dag_health
+
+    def dag_run(run_id, state, days_ago, dag_id="etl"):
+        end = NOW - timedelta(days=days_ago)
+        return {
+            "dag_id": dag_id,
+            "run_id": run_id,
+            "run_type": "scheduled",
+            "state": state,
+            "start_date": end - timedelta(minutes=5),
+            "end_date": end,
+            "logical_date": end,
+            "data_interval_start": end,
+            "data_interval_end": end,
+            "run_after": end,
+        }
+
+    index_column = "region_index" if "region_index" in TaskInstance.__table__.c else "map_index"
+
+    def ti(run_id, task_id, state, days_ago, map_index=-1, try_number=1, dag_id="etl"):
+        return {
+            index_column: map_index,
+            "dag_id": dag_id,
+            "run_id": run_id,
+            "task_id": task_id,
+            "state": state,
+            "try_number": try_number,
+            "pool": "default_pool",
+            "end_date": NOW - timedelta(days=days_ago),
+        }
+
+    with airflow_db.begin() as conn:
+        conn.execute(
+            insert(DagRun.__table__),
+            [
+                dag_run("r4", "success", 1),
+                dag_run("r3", "failed", 2),
+                dag_run("r2", "success", 3),
+                dag_run("r1", "success", 40),  # outside the window
+                dag_run("x1", "success", 1, dag_id="other"),
+            ],
+        )
+        conn.execute(
+            insert(TaskInstance.__table__),
+            [
+                ti("r4", "call_api", "success", 1, try_number=3),
+                ti("r2", "call_api", "success", 3, try_number=2),
+                ti("r3", "call_api", "failed", 2, try_number=3),  # retried, still failed
+                ti("r4", "split", "success", 1, map_index=2, try_number=2),
+                ti("r4", "split", "success", 1, map_index=3, try_number=2),
+                ti("r4", "load", "success", 1),  # first try
+                ti("r1", "old_task", "success", 40, try_number=2),
+                ti("x1", "elsewhere", "success", 1, try_number=2, dag_id="other"),
+            ],
+        )
+
+    h = dag_health("etl", now=NOW)
+    tasks = {t["task_id"]: t for t in h["flaky_tasks"]}
+    assert set(tasks) == {"call_api", "split"}
+    assert tasks["call_api"]["retried_runs"] == 2
+    assert tasks["call_api"]["share_pct"] == round(2 / 3 * 100, 1)
+    assert (tasks["call_api"]["last_run_id"], tasks["call_api"]["failed_try_number"]) == ("r4", 2)
+    assert tasks["split"]["retried_runs"] == 1
+    assert tasks["split"]["last_map_index"] in (2, 3)
+    assert h["flaky_tasks_total"] == 2
+    assert h["flaky_runs"] == 1  # r3 failed, r4 passed with the same (unset) version
+    assert [s["flaky"] for s in h["strip"]] == [False, True, False]
