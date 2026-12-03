@@ -28,6 +28,8 @@ TOP_FAILING_TASKS = 3  # culprit tasks shown in the Run health panel
 MAX_FAILED_TASKS = (
     2000  # failed task instances read per DAG (mapped tasks can fail many times per run)
 )
+TOP_FLAKY_TASKS = 3  # tasks that only succeeded after a retry, shown in the panel
+MAX_RETRIED_TASKS = 2000  # retried-then-succeeded task instances read per DAG
 
 Run = tuple[str, datetime | None, datetime | None]
 
@@ -331,6 +333,7 @@ def run_strip(runs: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
             "state": r["state"],
             "end": _utc(r["end"]).isoformat() if r["end"] else None,
             "failed_task": r.get("failed_task"),
+            "flaky": bool(r.get("flaky")),
         }
         for r in reversed(runs[:STRIP_RUNS])
     ]
@@ -433,6 +436,64 @@ def failures(
     }
 
 
+def flakiness(
+    runs: Iterable[tuple[str, str, Any]],
+    retried: Iterable[tuple[str, str, int | None, int | None, datetime | None]],
+) -> dict[str, Any]:
+    """Which tasks only succeed after a retry, and which failed runs were flaky.
+
+    ``runs`` are ``(run_id, state, version)`` for the finished runs in the window, newest
+    first; ``version`` is the DAG version the run was created with (None when unknown).
+    ``retried`` are ``(run_id, task_id, map_index, try_number, end_date)`` for task
+    instances that ended ``success`` on a try after the first. Only runs in ``runs``
+    count, and a mapped task counts once per run. The log link points at the try
+    before the success, the one that failed.
+
+    A failed run is a "flaky run" when the next run succeeded with the same DAG
+    version: nothing in the code changed, yet it passed.
+    """
+    runs = list(runs)
+    finished = {run_id for run_id, _, _ in runs}
+    tasks: dict[str, dict[str, Any]] = {}
+    for run_id, task_id, map_index, try_number, end in retried:
+        if run_id not in finished:
+            continue
+        t = tasks.setdefault(task_id, {"runs": set(), "latest": None})
+        t["runs"].add(run_id)
+        end = _utc(end)
+        latest = t["latest"]
+        if latest is None or (end is not None and (latest[0] is None or end > latest[0])):
+            t["latest"] = (end, run_id, map_index, try_number)
+
+    def entry(task_id: str, t: dict[str, Any]) -> dict[str, Any]:
+        end, run_id, map_index, try_number = t["latest"]
+        return {
+            "task_id": task_id,
+            "retried_runs": len(t["runs"]),
+            "share_pct": round(len(t["runs"]) / len(runs) * 100, 1),
+            "last_retried": end.isoformat() if end else None,
+            "last_run_id": run_id,
+            "last_map_index": map_index if map_index is not None and map_index >= 0 else None,
+            "failed_try_number": try_number - 1 if try_number and try_number > 1 else None,
+        }
+
+    def rank(e: dict[str, Any]) -> tuple[int, float, str]:
+        newest = tasks[e["task_id"]]["latest"][0]
+        return (-e["retried_runs"], -(newest.timestamp() if newest else 0.0), e["task_id"])
+
+    ranked = sorted((entry(task_id, t) for task_id, t in tasks.items()), key=rank)
+    flaky_runs = [
+        run_id
+        for i, (run_id, state, version) in enumerate(runs)
+        if i > 0 and state == "failed" and runs[i - 1][1] == "success" and runs[i - 1][2] == version
+    ]
+    return {
+        "flaky_tasks": ranked[:TOP_FLAKY_TASKS],
+        "flaky_tasks_total": len(ranked),
+        "flaky_runs": flaky_runs,
+    }
+
+
 def median_seconds(
     runs: Iterable[tuple[str, datetime | None, datetime | None]],
 ) -> dict[str, float]:
@@ -498,6 +559,18 @@ def _first_failed(
     return {run_id: task_id for run_id, (_, task_id) in first.items()}
 
 
+def _version_column(dag_run: Any) -> Any:
+    """The DAG version a run was created with: ``created_dag_version_id`` on Airflow 3.1+,
+    ``dag_version_id`` before it, else a NULL so every run looks the same."""
+    from sqlalchemy import literal, null
+
+    for name in ("created_dag_version_id", "dag_version_id"):
+        column = getattr(dag_run, name, None)
+        if column is not None:
+            return column
+    return literal(null())
+
+
 def dag_health(dag_id: str, now: datetime | None = None) -> dict[str, Any]:
     from airflow.models.dagrun import DagRun
     from airflow.models.taskinstance import TaskInstance
@@ -506,9 +579,10 @@ def dag_health(dag_id: str, now: datetime | None = None) -> dict[str, Any]:
 
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=WINDOW_DAYS)
+    version = _version_column(DagRun)
     with create_session() as session:
         rows = session.execute(
-            select(DagRun.run_id, DagRun.state, DagRun.start_date, DagRun.end_date)
+            select(DagRun.run_id, DagRun.state, DagRun.start_date, DagRun.end_date, version)
             .where(
                 DagRun.dag_id == dag_id,
                 DagRun.state.in_(FINISHED),
@@ -518,8 +592,8 @@ def dag_health(dag_id: str, now: datetime | None = None) -> dict[str, Any]:
             .limit(MAX_RUNS)
         ).all()
         runs = [
-            {"run_id": run_id, "state": _state(state), "start": start, "end": end}
-            for run_id, state, start, end in rows
+            {"run_id": run_id, "state": _state(state), "start": start, "end": end, "version": v}
+            for run_id, state, start, end, v in rows
         ]
         tasks_finished, tasks_retried = session.execute(
             select(
@@ -552,13 +626,35 @@ def dag_health(dag_id: str, now: datetime | None = None) -> dict[str, Any]:
             .order_by(TaskInstance.end_date.desc())
             .limit(MAX_FAILED_TASKS)
         ).all()
+        retried = session.execute(
+            select(
+                TaskInstance.run_id,
+                TaskInstance.task_id,
+                TaskInstance.map_index,
+                TaskInstance.try_number,
+                TaskInstance.end_date,
+            )
+            .where(
+                TaskInstance.dag_id == dag_id,
+                TaskInstance.state == "success",
+                TaskInstance.try_number > 1,
+                TaskInstance.end_date >= since,
+            )
+            .order_by(TaskInstance.end_date.desc())
+            .limit(MAX_RETRIED_TASKS)
+        ).all()
     failed = failures([(r["run_id"], r["state"], r["end"]) for r in runs], failed_tasks)
+    flaky = flakiness([(r["run_id"], r["state"], r["version"]) for r in runs], retried)
     first_failed = _first_failed(failed_tasks)
+    flaky_runs = set(flaky["flaky_runs"])
     for r in runs:
         r["failed_task"] = first_failed.get(r["run_id"])
+        r["flaky"] = r["run_id"] in flaky_runs
     fresh = freshness(dag_id, now)
     result = describe(runs, int(tasks_finished), int(tasks_retried), now, fresh, failed)
     result.update(failed)
+    result.update(flaky_tasks=flaky["flaky_tasks"], flaky_tasks_total=flaky["flaky_tasks_total"])
+    result["flaky_runs"] = len(flaky_runs)
     result["freshness"] = fresh
     return result
 

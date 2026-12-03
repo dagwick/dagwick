@@ -25,6 +25,16 @@ All notable changes to this project are documented here. The format follows
   optional `Finding(..., line=14)`; when they don't, Dagwick finds the line in
   the stored source with `ast`, never running it. Additive: existing packs work
   unchanged.
+- **Flaky tasks: the ones that only succeed after a retry** (#150). A retried
+  task ends green, so Airflow hides it. The Run health panel now lists the top
+  three tasks that needed a retry to succeed in the last 30 days ("`call_api`
+  needed a retry in 9 of 30 runs"), when each last did, and a link to the log
+  of the try that failed. A mapped task counts once per run. A failed run whose
+  next run succeeded with the same DAG version is called a flaky run, not a
+  broken one: the panel counts them and the run strip marks their squares. The
+  health API adds `flaky_tasks`, `flaky_tasks_total`, `flaky_runs`, and
+  `flaky` on each strip run. One bounded, read-only query; no new permissions,
+  and not part of the score.
 - **Which tasks make a DAG fail** (#148). The Run health panel lists the top
   three tasks behind the failed runs of the last 30 days ("`load_orders`: 5 of
   6 failures"), when each last failed, and a link to the latest failed try's
