@@ -48,3 +48,27 @@ def average():
 @pytest.fixture(scope="session")
 def dim():
     return _serialized("dim_dag.py")
+
+
+@pytest.fixture
+def airflow_db(monkeypatch):
+    """A throwaway SQLite database with Airflow's real tables for this Airflow version."""
+    from contextlib import contextmanager
+
+    from airflow.models import import_all_models
+    from airflow.models.base import Base
+    from airflow.utils import session as airflow_session
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    import_all_models()
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+
+    @contextmanager
+    def create_session():
+        with Session(engine) as session:
+            yield session
+
+    monkeypatch.setattr(airflow_session, "create_session", create_session)
+    return engine
