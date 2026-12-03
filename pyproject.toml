@@ -86,6 +86,18 @@ include = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--cov=dagwick --cov-report=term-missing --cov-fail-under=70"
+# Any warning (deprecations included) fails the test run. Silence one only in
+# the test that triggers it on purpose, with a comment saying why.
+filterwarnings = [
+  "error",
+  # anyio's pytest plugin (pulled in by Airflow) still imports this old name;
+  # newer pytest warns about it while loading plugins, before any test runs.
+  "ignore:_pytest.python.CallSpec2 has been renamed:DeprecationWarning",
+  # Starlette 1.6 (pinned by Airflow 3.3) warns when its own TestClient is
+  # imported, and uses an anyio alias that anyio deprecates.
+  "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+  "ignore:The anyio.abc.BlockingPortal alias is deprecated:DeprecationWarning",
+]
 
 [tool.coverage.run]
 branch = true
@@ -96,4 +108,20 @@ line-length = 100
 target-version = "py310"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM"]
+# Kept as strict as is practical (OpenSSF warnings_strict): CI fails on any hit.
+select = [
+  "E", "W", "F", "I", "B", "UP", "SIM", "C4", "PIE", "RET", "PGH", "T10", "LOG", "G",
+  "PERF", "RUF",
+  "S",  # flake8-bandit: common security mistakes
+]
+ignore = [
+  "RUF001", "RUF002", "RUF003",  # en dashes, "·" and Kurdish text are on purpose
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests, fuzz targets and dev scripts use plain asserts, seeded random and
+# subprocess on fixed commands; bandit's rules are for the shipped package.
+"{tests,fuzz,examples,dev,scripts}/**" = ["S"]
+# The mascot scenes use random for decoration, never for security.
+# Their nested drawing loops also read better than comprehensions.
+"src/dagwick/{halloween,lunar_new_year,newroz,snow}.py" = ["S311", "PERF401"]

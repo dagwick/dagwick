@@ -55,9 +55,7 @@ def _default_args(tree: ast.Module) -> dict[str, Any]:
         if (
             isinstance(node, ast.Assign)
             and any(isinstance(t, ast.Name) and t.id == "default_args" for t in node.targets)
-            or isinstance(node, ast.keyword)
-            and node.arg == "default_args"
-        ):
+        ) or (isinstance(node, ast.keyword) and node.arg == "default_args"):
             value = node.value
         if isinstance(value, ast.Dict):
             for key, item in zip(value.keys, value.values, strict=True):

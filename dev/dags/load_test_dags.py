@@ -8,6 +8,7 @@ The DAGs vary on purpose (owner, retries, tags, docs, schedule) so their grades
 spread across A to F, like a real fleet.
 """
 
+import itertools
 import os
 from datetime import timedelta
 
@@ -44,6 +45,6 @@ for i in range(COUNT):
         default_args=default_args,
     ) as dag:
         tasks = [EmptyOperator(task_id=f"step_{n}") for n in range(2 + i % 8)]
-        for upstream, downstream in zip(tasks, tasks[1:], strict=False):
+        for upstream, downstream in itertools.pairwise(tasks):
             upstream >> downstream
     globals()[dag.dag_id] = dag

@@ -1,4 +1,4 @@
 # Reviewers requested automatically on every pull request. GitHub skips the
-# author, so each pull request gets two of these three. An approval from
+# author, so each pull request gets three of these four. An approval from
 # someone other than the author is needed before merging (see CONTRIBUTING.md).
-* @ardalan-jalal @sako-ranj @BawarX
+* @ardalan-jalal @sako-ranj @BawarX @SHWAN108

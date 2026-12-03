@@ -97,7 +97,7 @@ def test_one_old_failure_is_still_healthy():
 
 def test_flaky_names_the_task_and_says_it_recovers():
     states = "sssfs" * 6  # fails 1 in 5, always followed by a success
-    tasks = {i: "extract_api" for i in range(30)}
+    tasks = dict.fromkeys(range(30), "extract_api")
     tasks[3] = "load_orders"  # one of six failures elsewhere: still "almost always"
     v = judge(daily(states, tasks=tasks))
     assert v["kind"] == "flaky"

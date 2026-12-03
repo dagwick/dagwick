@@ -12,6 +12,7 @@ false alarm. Read-only, bounded queries; not part of the score.
 
 from __future__ import annotations
 
+import itertools
 import statistics
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -150,7 +151,7 @@ def fire_times(schedule: Schedule, since: datetime, until: datetime, anchor: dat
                     found.add(at)
                 else:
                     complete = False
-            except Exception:  # an invalid expression, or one that never fires (Feb 30)
+            except Exception:  # noqa: S112 - an invalid expression, or one that never fires (Feb 30)
                 continue
         times = sorted(found, reverse=True)
         if len(times) > MAX_EXPECTED:
@@ -182,7 +183,7 @@ def expected_interval(schedule: Schedule, now: datetime) -> float | None:
     if len(times) < 2:
         # A rare schedule (say, yearly): look further back for two runs.
         times, _ = fire_times(schedule, now - timedelta(days=800), now, None)
-    gaps = [(a - b).total_seconds() for a, b in zip(times, times[1:], strict=False)]
+    gaps = [(a - b).total_seconds() for a, b in itertools.pairwise(times)]
     return statistics.median(gaps) if gaps else None
 
 

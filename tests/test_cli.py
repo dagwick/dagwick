@@ -110,7 +110,7 @@ def test_acknowledgements_in_the_file_are_honoured(tmp_path):
             """
         )
     )
-    code, out = run("check", str(tmp_path), "--json")
+    _code, out = run("check", str(tmp_path), "--json")
     (report,) = json.loads(out)["dags"]
     assert checks(report)["catchup"]["status"] == "ack"
 
@@ -128,7 +128,7 @@ def test_dag_code_output_does_not_corrupt_json(tmp_path, capsys):
             """
         )
     )
-    code, out = run("check", str(tmp_path), "--json")
+    _code, out = run("check", str(tmp_path), "--json")
     assert json.loads(out)["dags"][0]["dag_id"] == "noisy_dag"
     assert "hello from the DAG file" in capsys.readouterr().err
 
@@ -241,7 +241,7 @@ def test_no_output_format_shows_the_value_of_a_secret(tmp_path, monkeypatch, fmt
         )
     )
     monkeypatch.chdir(tmp_path)
-    code, out = run("check", ".", "--format", fmt)
+    _code, out = run("check", ".", "--format", fmt)
     assert "AWS access key id" in out  # the problem is reported ...
     assert fake_key not in out  # ... but never its value
 
