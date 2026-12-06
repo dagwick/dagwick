@@ -274,6 +274,7 @@ def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=N
             for i, name in enumerate(names):
                 begin = start + timedelta(minutes=i)
                 row = {
+                    "id": uuid.uuid4(),
                     "dag_id": dag_id,
                     "run_id": f"run_{r}",
                     "task_id": name,
@@ -305,12 +306,21 @@ def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=N
         elif history is not None:
             conn.execute(
                 insert(history.__table__),
-                [{k: v for k, v in e.items() if k in history.__table__.c} for e in earlier],
+                [
+                    {
+                        **{k: v for k, v in e.items() if k in history.__table__.c and k != "id"},
+                        "task_instance_id": e["id"],  # the live try it is an earlier try of
+                    }
+                    for e in earlier
+                ],
             )
         else:
             conn.execute(
                 insert(TaskInstance.__table__),
-                [{**e, "working_set": None, "archived_reason": "retry"} for e in earlier],
+                [
+                    {**e, "id": uuid.uuid4(), "working_set": None, "archived_reason": "retry"}
+                    for e in earlier
+                ],
             )
     return str(version)
 
