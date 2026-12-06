@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Dagwick Run reliability (GET /dagwick/api/reliability)",
-  "description": "The Run reliability response (#165). Every section has a reason: null when it was worked out, else why not. Sections a later issue fills in (#169, #171, #172) are only their reason so far. Durations are seconds; timestamps ISO 8601 UTC. Not every test document has every key, so the top level requires none; tests/test_reliability_data.py checks the full response has them all.",
+  "description": "The Run reliability response (#165). Every section has a reason: null when it was worked out, else why not. Sections a later issue fills in (#169, #171) are only their reason so far. Durations are seconds; timestamps ISO 8601 UTC. Not every test document has every key, so the top level requires none; tests/test_reliability_data.py checks the full response has them all.",
   "type": "object",
   "properties": {
     "window": { "$ref": "#/$defs/window" },
@@ -9,7 +9,7 @@
     "summary": { "$ref": "#/$defs/summary" },
     "critical_path": { "$ref": "#/$defs/critical_path" },
     "drift": { "$ref": "#/$defs/pending" },
-    "retries": { "$ref": "#/$defs/pending" },
+    "retries": { "$ref": "#/$defs/retries" },
     "time_lost": { "$ref": "#/$defs/time_lost" }
   },
   "additionalProperties": false,
@@ -43,6 +43,73 @@
         }
       },
       "required": ["days", "runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions"],
+      "additionalProperties": false
+    },
+    "retries": {
+      "description": "Retry outcomes (#172): per task that retried in the detail runs, whether its retries recovered it or ran out. Failing first, then by retry overhead.",
+      "type": "object",
+      "properties": {
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/retry_task" } },
+        "flaky_runs": {
+          "description": "Failed runs followed by a successful run of the same DAG version; null when no run records its version.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "recovered": { "type": "integer", "minimum": 0 },
+                "failed": { "type": "integer", "minimum": 0 }
+              },
+              "required": ["recovered", "failed"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "required": ["tasks", "flaky_runs", "reason"],
+      "additionalProperties": false
+    },
+    "retry_task": {
+      "type": "object",
+      "properties": {
+        "task_id": { "type": "string" },
+        "pattern": { "enum": ["failing", "flaky", "occasional"] },
+        "retried": { "description": "Task instances that retried (mapped: per map index).", "type": "integer", "minimum": 1 },
+        "recovered": { "type": "integer", "minimum": 0 },
+        "exhausted": { "type": "integer", "minimum": 0 },
+        "retried_runs": { "description": "Detail runs in which it retried.", "type": "integer", "minimum": 1 },
+        "runs": { "description": "Detail runs in which it ran.", "type": "integer", "minimum": 1 },
+        "mapped": { "description": "Map indexes that retried; null for a task that isn't mapped.", "type": ["integer", "null"], "minimum": 1 },
+        "overhead_seconds": { "$ref": "#/$defs/seconds" },
+        "marks": {
+          "description": "One per retried instance, oldest first; at most the newest 20.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "outcome": { "enum": ["recovered", "exhausted"] },
+              "run_id": { "type": "string" },
+              "map_index": { "type": "integer" }
+            },
+            "required": ["outcome", "run_id", "map_index"],
+            "additionalProperties": false
+          }
+        },
+        "latest": {
+          "description": "The newest retried instance's final try, for its log.",
+          "type": "object",
+          "properties": {
+            "run_id": { "type": "string" },
+            "map_index": { "type": "integer" },
+            "try_number": { "type": "integer", "minimum": 2 }
+          },
+          "required": ["run_id", "map_index", "try_number"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["task_id", "pattern", "retried", "recovered", "exhausted", "retried_runs", "runs", "mapped", "overhead_seconds", "marks", "latest"],
       "additionalProperties": false
     },
     "pending": {

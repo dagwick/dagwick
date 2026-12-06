@@ -226,3 +226,39 @@ export interface CriticalPath {
   takeaway: CriticalPathTakeaway | null;
   reason: "no_successful_runs" | null;
 }
+
+/** One retried task instance (#172), oldest first. */
+export interface RetryMark {
+  outcome: "recovered" | "exhausted";
+  run_id: string;
+  map_index: number;
+}
+
+/** A task that retried in the detail runs (#172). */
+export interface RetryTask {
+  task_id: string;
+  pattern: "failing" | "flaky" | "occasional";
+  /** Task instances that retried (mapped: per map index). */
+  retried: number;
+  recovered: number;
+  exhausted: number;
+  /** Runs it retried in, and runs it ran in. */
+  retried_runs: number;
+  runs: number;
+  /** Map indexes that retried; null when it isn't mapped. */
+  mapped: number | null;
+  overhead_seconds: number;
+  /** At most the newest 20; `retried` minus their count is the "+N". */
+  marks: RetryMark[];
+  /** The newest retried instance's final try, for its log. */
+  latest: { run_id: string; map_index: number; try_number: number };
+}
+
+/** The "retries" section of the Run reliability response (#172). */
+export interface RetryOutcomes {
+  /** Failing first, then by retry overhead. Empty: no task needed a retry. */
+  tasks: RetryTask[];
+  /** Failed runs followed by a success of the same DAG version; null when versions aren't recorded. */
+  flaky_runs: { recovered: number; failed: number } | null;
+  reason: "no_runs" | null;
+}

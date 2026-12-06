@@ -213,10 +213,14 @@ def _on_worker(t: Try) -> bool:
 
 def _last_clear(ordered: Sequence[Try]) -> int:
     """Index of the first try after the last manual clear. A clear raises max_tries;
-    automatic retries keep it."""
+    automatic retries keep it. And Airflow never retries a try that succeeded, so a
+    try after a success was cleared too (docs/retry-outcomes.md has what each version
+    records)."""
     for i in range(len(ordered) - 1, 0, -1):
         before, after = ordered[i - 1].max_tries, ordered[i].max_tries
         if before is not None and after is not None and before != after:
+            return i
+        if _state(ordered[i - 1].state) == "success":
             return i
     return 0
 
@@ -1122,11 +1126,136 @@ def duration_drift(
     return {"reason": NOT_IMPLEMENTED}
 
 
+# --- Retry outcomes (#172) --------------------------------------------------------------
+
+FAILING = "failing"
+FLAKY = "flaky"
+OCCASIONAL = "occasional"
+# A task that retried in at least this share of the runs it ran in is Flaky, not
+# Occasional. One run in ten is the point where a retry stops being bad luck: on a
+# daily DAG it is a retry every week and a half, often enough to recur in the window.
+FLAKY_SHARE_PCT = 10.0
+# ... or that retried at least this many times (task instances), whatever the share.
+# A busy DAG (hourly, or a mapped task) can stay under 10 % and still retry every
+# few days; three times rules out a coincidence.
+FLAKY_MIN_RETRIES = 3
+MAX_MARKS = 20  # marks sent per task, newest; the UI says "+N" for the rest
+_OUTCOMES = {"success": "recovered", "failed": "exhausted"}
+_NEVER_OUTCOMES = frozenset({"skipped", "upstream_failed"})
+
+
+def classify(retried: int, exhausted: int, retried_runs: int, runs: int) -> str:
+    """Failing, Flaky or Occasional, for a task that retried at least once.
+
+    - Failing: at least one instance used up its retries and failed. Its retries don't
+      help; they only add time before the failure.
+    - Flaky: none exhausted, and it retried in at least FLAKY_SHARE_PCT % of the runs it
+      ran in, or at least FLAKY_MIN_RETRIES times. Retries hide it: the run ends green.
+    - Occasional: everything else, a rare one-off.
+    """
+    if exhausted:
+        return FAILING
+    if retried >= FLAKY_MIN_RETRIES or (runs and retried_runs / runs * 100 >= FLAKY_SHARE_PCT):
+        return FLAKY
+    return OCCASIONAL
+
+
+def _sort_key(t: Try) -> tuple[float, int]:
+    return (t.seconds[2] or 0.0, t.try_number)
+
+
+def flaky_runs(runs: Iterable[Run]) -> dict[str, int] | None:
+    """Failed runs followed by a successful run of the same DAG version: nothing in the
+    code changed, so the failure came and went by itself.
+
+    Runs are taken in the order they ended. A pair where either run's version is
+    unknown is left out; None when no run records its version (the UI skips the line).
+    """
+    ordered = sorted((r for r in runs if r.end is not None), key=lambda r: _ts(r.end) or 0.0)
+    if not any(r.version for r in ordered):
+        return None
+    recovered = sum(
+        1
+        for a, b in pairwise(ordered)
+        if _state(a.state) == "failed"
+        and _state(b.state) == "success"
+        and a.version is not None
+        and a.version == b.version
+    )
+    failed = sum(1 for r in ordered if _state(r.state) == "failed")
+    return {"recovered": recovered, "failed": failed}
+
+
 def retry_outcomes(
     runs: Sequence[Run], tries: Sequence[Try], now: datetime, settings: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """Per task, whether retries recovered it (#172). Not written yet."""
-    return {"reason": NOT_IMPLEMENTED}
+    """Per task, whether retries recovered it or ran out (#172): flaky tasks apart from
+    failing ones, and what their retries cost.
+
+    ``runs`` are the window's runs (for the flaky-run count) and ``tries`` the tries of
+    the detail runs. A task instance retried when its final try came after an
+    automatic retry: ``chains`` drops the tries before a manual clear, so a cleared
+    task that then passed first time didn't retry. Its outcome is its final try's
+    state: success recovered, failed exhausted. An instance that ended skipped or
+    upstream_failed never ran its last try, so it is no outcome. Mapped tasks count
+    per map index and are grouped per task_id. ``overhead_seconds`` is #168's retry
+    overhead (``retry_overhead``) summed over the task's retried instances.
+
+    Rows are Failing first, then by overhead. ``reason`` is "no_runs" or None; an
+    empty ``tasks`` means no task needed a retry.
+    """
+    runs = list(runs)
+    if not runs:
+        return {"tasks": [], "flaky_runs": None, "reason": "no_runs"}
+    last_state: dict[Key, tuple[int, str | None]] = {}
+    for t in tries:
+        key = (t.run_id, t.task_id, t.map_index)
+        if key not in last_state or t.try_number >= last_state[key][0]:
+            last_state[key] = (t.try_number, _state(t.state))
+
+    ran_in: dict[str, set[str]] = defaultdict(set)
+    retried: dict[str, list[tuple[Key, list[Try], str]]] = defaultdict(list)
+    for key, chain in chains(tries, runs).items():
+        run_id, task_id, _ = key
+        ran_in[task_id].add(run_id)
+        outcome = _OUTCOMES.get(_state(chain[-1].state) or "")
+        if len(chain) < 2 or outcome is None or last_state[key][1] in _NEVER_OUTCOMES:
+            continue
+        retried[task_id].append((key, chain, outcome))
+
+    rows = []
+    for task_id, instances in retried.items():
+        instances.sort(key=lambda item: _sort_key(item[1][-1]))
+        outcomes = [outcome for _, _, outcome in instances]
+        exhausted = outcomes.count("exhausted")
+        retried_runs = len({key[0] for key, _, _ in instances})
+        task_runs = len(ran_in[task_id])
+        mapped = {key[2] for key, _, _ in instances if key[2] >= 0}
+        (run_id, _, map_index), chain, _ = instances[-1]
+        rows.append(
+            {
+                "task_id": task_id,
+                "pattern": classify(len(instances), exhausted, retried_runs, task_runs),
+                "retried": len(instances),
+                "recovered": len(instances) - exhausted,
+                "exhausted": exhausted,
+                "retried_runs": retried_runs,
+                "runs": task_runs,
+                "mapped": len(mapped) or None,
+                "overhead_seconds": round(sum(retry_overhead(c) for _, c, _ in instances), 1),
+                "marks": [
+                    {"outcome": outcome, "run_id": key[0], "map_index": key[2]}
+                    for key, _, outcome in instances[-MAX_MARKS:]
+                ],
+                "latest": {
+                    "run_id": run_id,
+                    "map_index": map_index,
+                    "try_number": chain[-1].try_number,
+                },
+            }
+        )
+    rows.sort(key=lambda r: (r["pattern"] != FAILING, -r["overhead_seconds"], r["task_id"]))
+    return {"tasks": rows, "flaky_runs": flaky_runs(runs), "reason": None}
 
 
 def _versions(
@@ -1185,7 +1314,7 @@ def summarise_reliability(
         "summary": summary(runs, now),
         "critical_path": critical_path(detail, detail_tries, graph, now, graphs),
         "drift": duration_drift(runs, detail_tries, graph, now, settings),
-        "retries": retry_outcomes(detail, detail_tries, now, settings),
+        "retries": retry_outcomes(runs, detail_tries, now, settings),
         "time_lost": time_lost(detail, detail_tries, paths, len(runs), limits, pools),
     }
 
