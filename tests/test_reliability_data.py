@@ -274,7 +274,7 @@ def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=N
             for i, name in enumerate(names):
                 begin = start + timedelta(minutes=i)
                 row = {
-                    "id": uuid.uuid4(),
+                    "id": _ti_id(),
                     "dag_id": dag_id,
                     "run_id": f"run_{r}",
                     "task_id": name,
@@ -318,11 +318,24 @@ def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=N
             conn.execute(
                 insert(TaskInstance.__table__),
                 [
-                    {**e, "id": uuid.uuid4(), "working_set": None, "archived_reason": "retry"}
+                    {**e, "id": _ti_id(), "working_set": None, "archived_reason": "retry"}
                     for e in earlier
                 ],
             )
     return str(version)
+
+
+def _ti_id():
+    """A new task instance id, typed like this Airflow's column (a string on 3.1)."""
+    import uuid
+
+    from airflow.models.taskinstance import TaskInstance
+
+    try:
+        as_uuid = TaskInstance.__table__.c.id.type.python_type is uuid.UUID
+    except NotImplementedError:
+        as_uuid = False
+    return uuid.uuid4() if as_uuid else str(uuid.uuid4())
 
 
 def _count_queries(engine):
