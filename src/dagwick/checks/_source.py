@@ -268,8 +268,10 @@ class _Assignments:
             if isinstance(node, _SCOPES):
                 self._parent[id(node)] = scope
                 outer = {id(part) for part in _outer_parts(node)}
-                for child in ast.iter_child_nodes(node):
-                    stack.append((child, scope if id(child) in outer else node))
+                stack.extend(
+                    (child, scope if id(child) in outer else node)
+                    for child in ast.iter_child_nodes(node)
+                )
             else:
                 stack.extend((child, scope) for child in ast.iter_child_nodes(node))
         for values in self._values.values():

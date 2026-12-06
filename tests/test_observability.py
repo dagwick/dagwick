@@ -5,6 +5,10 @@ from conftest import roundtrip
 
 from dagwick.core import score_dag
 
+# These tests build tasks with Airflow's deprecated email arguments on purpose:
+# that is what the alert checks grade. Every other warning still fails the run.
+pytestmark = pytest.mark.filterwarnings("ignore:Setting email:DeprecationWarning")
+
 
 def _notify(context):  # pragma: no cover - never called
     pass

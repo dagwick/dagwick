@@ -244,7 +244,14 @@ function CheckRow({ check, open, onToggle }: { check: CheckResult; open: boolean
             {actionable && <span className="dagwick-caret">{open ? "▾" : "▸"}</span>}
           </span>
         </button>
-        <div className="dagwick-check-msg">{check.message}</div>
+        <div className="dagwick-check-msg">
+          {check.message}
+          {check.line != null && (
+            <span className="dagwick-line" title="Where to look in the DAG file">
+              line {check.line}
+            </span>
+          )}
+        </div>
         {check.ack_reason && (
           <div className="dagwick-ack">
             <span className="dagwick-ack-label">

@@ -13,6 +13,7 @@ breaks the plugin.
 
 from __future__ import annotations
 
+import itertools
 import logging
 from dataclasses import dataclass, field
 
@@ -146,7 +147,7 @@ def parse_grades(raw: str | None) -> tuple[tuple[str, float], ...]:
             log.warning("dagwick: ignoring grade %s:%r (not a number)", letter, value)
     values = [thresholds[letter] for letter in GRADE_LETTERS]
     in_range = all(0 <= v <= 100 for v in values)
-    descending = all(a > b for a, b in zip(values, values[1:], strict=False))
+    descending = all(a > b for a, b in itertools.pairwise(values))
     if not (in_range and descending):
         log.warning(
             "dagwick: ignoring grades %r (need A > B > C > D, each from 0 to 100); "

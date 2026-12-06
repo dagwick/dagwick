@@ -113,7 +113,7 @@ def ack_comments(source: str) -> Mapping[str, Ack]:
                     bad[key].append(bad_date)
     except (tokenize.TokenError, SyntaxError):
         return _NO_ACKS
-    except Exception:  # noqa: BLE001
+    except Exception:
         # tokenize itself can fail on odd text, for example a bare "\r" before a
         # non-ASCII character on Python 3.12 (UnicodeDecodeError, SystemError).
         # A comment must never stop a DAG from being scored.

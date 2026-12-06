@@ -10,16 +10,22 @@ import sys
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import TYPE_CHECKING, Any, TextIO
 
 from dagwick import __version__
 from dagwick.core import Context, score_dag
+
+if TYPE_CHECKING:
+    from dagwick import output
+    from dagwick.baseline import Baseline, Comparison, Entry
+    from dagwick.lint import Diagnostic
 
 GRADES = ("A", "B", "C", "D", "F")
 FORMATS = ("text", "json", "github", "sarif")
 ICON = {"fail": "x", "warn": "!"}
 
 OK, BELOW_GRADE, LOAD_ERROR = 0, 1, 2
+NEW_PROBLEMS = 1  # with --baseline: a problem that isn't in the baseline
 USAGE_ERROR = 2  # same code argparse uses for a bad command line
 
 DISPUTE_URL = "https://github.com/dagwick/dagwick/issues/new?template=dispute.yml"
@@ -59,13 +65,18 @@ def load(paths: Sequence[Path]) -> tuple[list[tuple[Any, dict[str, Any]]], dict[
     found: list[tuple[Any, str, float | None]] = []
     errors: dict[str, str] = {}
     for path in paths:
-        bag = _dagbag(path)
-        errors.update(bag.import_errors)
+        # DagBag gets an absolute path: given a relative folder, Airflow 3.4 joins it to
+        # an import error's path twice (dags/dags/x.py). Paths are shown as they were given.
+        folder = Path(os.path.abspath(path))
+        shown = os.path.relpath if not path.is_absolute() else str
+        bag = _dagbag(folder)
+        errors.update({shown(file): error for file, error in bag.import_errors.items()})
         seconds = {
-            _stat_path(path, stat.file): stat.duration.total_seconds() for stat in bag.dagbag_stats
+            _stat_path(folder, stat.file): stat.duration.total_seconds()
+            for stat in bag.dagbag_stats
         }
         for dag in bag.dags.values():
-            fileloc = str(dag.fileloc)
+            fileloc = shown(str(dag.fileloc))
             found.append((dag, fileloc, seconds.get(str(Path(fileloc).resolve()))))
     per_file = Counter(fileloc for _, fileloc, _ in found)
     sources: dict[str, str | None] = {}
@@ -93,12 +104,25 @@ def below(grade: str, minimum: str | None) -> bool:
 
 
 def render(
-    reports: list[dict[str, Any]], errors: dict[str, str], minimum: str | None, out: TextIO
+    reports: list[dict[str, Any]],
+    errors: dict[str, str],
+    minimum: str | None,
+    out: TextIO,
+    *,
+    shown: list[dict[str, Any]] | None = None,
+    new: int | None = None,
+    known: int = 0,
 ) -> None:
+    """Print each DAG's grade and problems, then a summary of all ``reports``.
+
+    With ``--baseline``, ``shown`` holds the reports cut down to their new problems
+    (see :func:`only_new`), ``new`` counts them and ``known`` counts the problems
+    already in the baseline.
+    """
     for file, error in sorted(errors.items()):
         last = error.strip().splitlines()[-1] if error.strip() else "import error"
         print(f"ERROR  {file}\n       {last}", file=out)
-    for r in sorted(reports, key=lambda r: (r["score"], r["dag_id"])):
+    for r in sorted(reports if shown is None else shown, key=lambda r: (r["score"], r["dag_id"])):
         flag = "  <- below " + minimum if below(r["grade"], minimum) else ""
         print(f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){flag}", file=out)
         for c in r["checks"]:
@@ -113,6 +137,8 @@ def render(
                 print(f"       ~ {c['title']}: {c['ack_note']}", file=out)
     failing = sum(below(r["grade"], minimum) for r in reports)
     summary = f"{len(reports)} DAG{'s' if len(reports) != 1 else ''} checked"
+    if new is not None:
+        summary += f", {_plural(new, 'new problem')}, {known} already in the baseline"
     if minimum:
         summary += f", {failing} below grade {minimum}"
     expired = sum(r.get("expired_acks", 0) for r in reports)
@@ -242,16 +268,32 @@ def _fix(paths: Sequence[Path], write: bool, unsafe: bool, out: TextIO, err: Tex
     return BELOW_GRADE if fixed and not write else OK
 
 
-def write_machine_output(
-    fmt: str, reports: list[dict[str, Any]], errors: dict[str, str], root: Path, out: TextIO
-) -> None:
-    """Write ``github`` annotations or a ``sarif`` log; paths are relative to ``root``."""
+def problems(reports: list[dict[str, Any]]) -> list[output.Problem]:
+    """Every problem in ``reports``, each with its place in the file, minus ``# noqa``."""
     from dagwick import output
-    from dagwick.core import registered_checks
     from dagwick.fix import FIXERS
 
     fixable = {check_id: "safe" if f.safe else "unsafe" for check_id, f in FIXERS.items()}
-    found = output.problems(reports, output.locators(reports), fixable)
+    return output.problems(reports, output.locators(reports), fixable)
+
+
+def write_machine_output(
+    fmt: str,
+    reports: list[dict[str, Any]],
+    errors: dict[str, str],
+    root: Path,
+    out: TextIO,
+    found: list[output.Problem] | None = None,
+) -> None:
+    """Write ``github`` annotations or a ``sarif`` log; paths are relative to ``root``.
+
+    ``found`` is the problems to write (all of them when None).
+    """
+    from dagwick import output
+    from dagwick.core import registered_checks
+
+    if found is None:
+        found = problems(reports)
     if fmt == "github":
         out.write(output.github(found, errors, root))
         return
@@ -267,6 +309,100 @@ def flagged(reports: list[dict[str, Any]]) -> bool:
         for r in reports
         for c in r["checks"]
     )
+
+
+# --baseline and --write-baseline ----------------------------------------------------
+
+
+def only_new(
+    reports: list[dict[str, Any]], new: Sequence[Diagnostic], minimum: str | None
+) -> list[dict[str, Any]]:
+    """The reports cut down to the problems in ``new``, for the text output.
+
+    A check keeps only its new items. A DAG with no new problem is left out, unless
+    it is below ``minimum``, so the output still says why the command failed.
+    """
+    items: dict[tuple[str, str], set[str]] = {}
+    for d in new:
+        items.setdefault((d.dag_id, d.check_id), set()).add(d.item)
+    shown = []
+    for r in reports:
+        checks = []
+        for c in r["checks"]:
+            found = items.get((r["dag_id"], c["id"]))
+            if found is None:
+                continue
+            kept = [item for item in c["items"] if item in found]
+            checks.append({**c, "items": kept} if kept else c)  # none kept: about the DAG
+        if checks or below(r["grade"], minimum):
+            shown.append({**r, "checks": checks})
+    return shown
+
+
+def fixed_lines(fixed: Counter[Entry], path: Path) -> list[str]:
+    """Say which problems in the baseline are fixed, so the baseline only shrinks."""
+    if not fixed:
+        return []
+    n = fixed.total()
+    lines = [f"{_plural(n, 'fixed problem')} can be removed from the baseline ({path}):"]
+    for entry in sorted(fixed):
+        times = f" ({fixed[entry]} times)" if fixed[entry] > 1 else ""
+        lines.append(f"       {entry}{times}")
+    lines.append("To update it, run the same command with --write-baseline instead of --baseline.")
+    return lines
+
+
+def baseline_json(compared: Comparison, path: Path) -> dict[str, Any]:
+    """The ``baseline`` key of ``--format json`` output."""
+    return {
+        "path": str(path),
+        "new": [
+            {
+                "dag_id": d.dag_id,
+                "check": d.check_id,
+                "item": d.subject,
+                "file": d.path,
+                "line": d.line,
+                "col": d.col,
+            }
+            for d in compared.new
+        ],
+        "known": compared.known,
+        "fixed": [
+            {"dag_id": e.dag_id, "check": e.check, "item": e.item, "count": n}
+            for e, n in sorted(compared.fixed.items())
+        ],
+    }
+
+
+def _previous_baseline(path: Path) -> Baseline | None:
+    """The baseline ``--write-baseline`` updates, or None when there is none yet."""
+    from dagwick import baseline
+
+    if path.is_dir():
+        raise baseline.BaselineError(f"can't write {path}: it is a folder.")
+    if not path.parent.is_dir():
+        raise baseline.BaselineError(f"can't write {path}: there is no folder {path.parent}.")
+    if not path.exists():
+        return None
+    try:
+        return baseline.read(path)
+    except baseline.BaselineError as exc:
+        raise baseline.BaselineError(f"{exc} Fix it, or delete it to write a new one.") from None
+
+
+def _wrote(path: Path, written: Baseline, previous: Baseline | None, failed: int) -> str:
+    what = f"{_plural(written.total, 'problem')} in {_plural(written.dags, 'DAG')}"
+    if previous is None:
+        message = f"Wrote {what} to {path}"
+    else:
+        added = (written.counts - previous.counts).total()
+        removed = (previous.counts - written.counts).total()
+        message = f"Updated {path}: {what} ({added} added, {removed} removed)"
+    if failed:
+        verb = "was" if failed == 1 else "were"
+        message += f"; {_plural(failed, 'file')} failed to load and {verb} left out"
+    return message + "."
 
 
 def _explain(check_id: str | None, out: TextIO, err: TextIO) -> int:
@@ -319,6 +455,25 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     check.add_argument("--json", action="store_true", help="same as --format json")
+    baselines = check.add_mutually_exclusive_group()
+    baselines.add_argument(
+        "--baseline",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "report and fail only on problems that are not in this file (written with "
+            "--write-baseline), and list the ones in it that are fixed"
+        ),
+    )
+    baselines.add_argument(
+        "--write-baseline",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "record the problems found in this file, for --baseline; what it holds about "
+            "DAGs this run did not check is kept"
+        ),
+    )
     explain = sub.add_parser(
         "explain",
         help="explain why a check exists and how to fix it",
@@ -369,21 +524,90 @@ def main(
     if args.command == "fix":
         return _fix(args.paths, args.write, args.unsafe_fixes, out, err)
 
-    os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
-    with contextlib.redirect_stdout(sys.stderr):
-        scored, errors = load(args.paths)
-    reports = [report for _, report in scored]
-    if args.format == "json":
-        json.dump({"dags": reports, "import_errors": errors}, out, indent=2, default=str)
+    return _check(args, out, err)
+
+
+def _report(
+    args: argparse.Namespace,
+    reports: list[dict[str, Any]],
+    errors: dict[str, str],
+    found: list[output.Problem],
+    compared: Comparison | None,
+    out: TextIO,
+    err: TextIO,
+) -> None:
+    """Print the report in ``args.format``; with ``--baseline``, only the new problems."""
+    from dagwick.output import github_notice
+
+    fixed = fixed_lines(compared.fixed, args.baseline) if compared else []
+    if args.format == "json":  # the full report, plus which problems are new
+        data: dict[str, Any] = {"dags": reports, "import_errors": errors}
+        if compared is not None:
+            data["baseline"] = baseline_json(compared, args.baseline)
+        json.dump(data, out, indent=2, default=str)
         out.write("\n")
     elif args.format in ("github", "sarif"):
-        write_machine_output(args.format, reports, errors, Path.cwd(), out)
+        if compared is not None:
+            is_new = set(compared.new)
+            found = [p for p in found if p.diagnostic in is_new]
+        write_machine_output(args.format, reports, errors, Path.cwd(), out, found)
+        if fixed and args.format == "github":
+            out.write(github_notice("Dagwick baseline", "\n".join(fixed)))
+        elif fixed:
+            print("\n".join(fixed), file=err)
+    elif compared is not None:
+        shown = only_new(reports, compared.new, args.min_grade)
+        new, known = len(compared.new), compared.known
+        render(reports, errors, args.min_grade, out, shown=shown, new=new, known=known)
+        for line in fixed:
+            print(line, file=out)
+        if flagged(shown):
+            print(DISPUTE_HINT, file=err)
     else:
         render(reports, errors, args.min_grade, out)
         if flagged(reports):
             print(DISPUTE_HINT, file=err)
+
+
+def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
+    from dagwick import baseline
+
+    # Read the baselines before the (slow) DAG files, so a mistake shows at once.
+    writing = args.write_baseline is not None
+    try:
+        known = baseline.read(args.baseline) if args.baseline is not None else None
+        previous = _previous_baseline(args.write_baseline) if writing else None
+    except baseline.BaselineError as exc:
+        print(f"dagwick: {exc}", file=err)
+        return USAGE_ERROR
+
+    os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
+    with contextlib.redirect_stdout(sys.stderr):
+        scored, errors = load(args.paths)
+    reports = [report for _, report in scored]
+    needed = known is not None or writing or args.format in ("github", "sarif")
+    found = problems(reports) if needed else []
+    scope = baseline.Scope.of(reports, args.paths, errors)
+    compared = None
+    if known is not None:
+        compared = baseline.compare([p.diagnostic for p in found], known, scope)
+    _report(args, reports, errors, found, compared, out, err)
+
+    if writing:
+        found_now = baseline.Baseline.of(p.diagnostic for p in found)
+        written = baseline.update(previous, found_now, scope)
+        try:
+            baseline.write(args.write_baseline, written)
+        except OSError as exc:
+            print(f"dagwick: can't write {args.write_baseline}: {exc.strerror or exc}", file=err)
+            return USAGE_ERROR
+        wrote = _wrote(args.write_baseline, written, previous, len(errors))
+        print(wrote, file=out if args.format in (None, "text") else err)
+
     if errors:
         return LOAD_ERROR
+    if compared is not None and compared.new:
+        return NEW_PROBLEMS
     if any(below(r["grade"], args.min_grade) for r in reports):
         return BELOW_GRADE
     return OK

@@ -177,13 +177,20 @@ def team_tag(dag):
 | `bad` | Optional code snippet that breaks the check (`example` shows the fix). Shown by `dagwick explain`. |
 | `ack_when` | Optional. When it is fine to break the check on purpose. Shown by `dagwick explain`. |
 
-The function returns a `Finding(status, message, items=())`:
+The function returns a `Finding(status, message, items=(), line=None)`:
 
 - `Status.PASS`, `Status.FAIL`, or `Status.WARN` (half the points: it works,
   but could be better).
 - `Status.SKIP` when the check does not apply to this DAG. It is left out of
   the score.
 - `items` names what is affected, usually task ids, so the UI can point at it.
+- `line` is optional: the line of the DAG file where the fix goes (1-based).
+  Leave it out and Dagwick finds the line itself from `context.source`: the
+  argument or `default_args` key a DAG setting is about, a task's `task_id=` or
+  `@task` function, an item written as `line 7: ...`, else the `DAG(...)` /
+  `@dag` line. `dagwick check` prints it as `path:line:col`, `--json` reports
+  carry it on each check, and the DAG tab shows it next to the message. A
+  finding with `items` is still placed item by item in `dagwick check`.
 
 A check that raises an exception, or returns something other than a `Finding`,
 is shown as skipped for that DAG and logged. It never breaks the page.
@@ -261,7 +268,7 @@ api-server. Dagwick imports every `dagwick.checks` entry point at start-up.
 Check packs can rely on these, imported from `dagwick`:
 
 - `check` and its keyword parameters listed above.
-- `Finding` (`status`, `message`, `items`).
+- `Finding` (`status`, `message`, `items`, `line`).
 - `Status` (`PASS`, `WARN`, `FAIL`, `SKIP`; `ACK` is set by Dagwick, not
   returned by checks).
 - `Category`. New categories may be added.

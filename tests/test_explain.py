@@ -6,6 +6,7 @@ import io
 import subprocess
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -172,7 +173,7 @@ def test_check_without_explanation_still_explains(isolated_registry):
 
 class FakeDag:
     dag_id = "fake"
-    tasks: list = []
+    tasks: ClassVar[list] = []
 
 
 def test_report_includes_why_only_when_the_check_needs_work(isolated_registry):

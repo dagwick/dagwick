@@ -18,6 +18,47 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **The DAG tab shows where to look** (#102). Each check that needs work shows
+  the line of the DAG file next to its message ("line 14"), the same place
+  `dagwick check` reports. Score reports (the API and `dagwick check --json`)
+  carry it as `line` on each check. Check packs can set it with the new
+  optional `Finding(..., line=14)`; when they don't, Dagwick finds the line in
+  the stored source with `ast`, never running it. Additive: existing packs work
+  unchanged.
+- **Flaky tasks: the ones that only succeed after a retry** (#150). A retried
+  task ends green, so Airflow hides it. The Run health panel now lists the top
+  three tasks that needed a retry to succeed in the last 30 days ("`call_api`
+  needed a retry in 9 of 30 runs"), when each last did, and a link to the log
+  of the try that failed. A mapped task counts once per run. A failed run whose
+  next run succeeded with the same DAG version is called a flaky run, not a
+  broken one: the panel counts them and the run strip marks their squares. The
+  health API adds `flaky_tasks`, `flaky_tasks_total`, `flaky_runs`, and
+  `flaky` on each strip run. One bounded, read-only query; no new permissions,
+  and not part of the score.
+- **Which tasks make a DAG fail** (#148). The Run health panel lists the top
+  three tasks behind the failed runs of the last 30 days ("`load_orders`: 5 of
+  6 failures"), when each last failed, and a link to the latest failed try's
+  log in Airflow. It also says whether the DAG is failing right now ("Failing
+  since 24 Nov, last 4 runs"). A task counts when it ended `failed` (not
+  `upstream_failed`); a mapped task counts once per run. The health API adds
+  `failing_tasks`, `failing_tasks_total` and `failing_streak`. One bounded,
+  read-only query; no new permissions, and not part of the score.
+- **Adopt Dagwick in a repository that already has problems** (#104).
+  `dagwick check --write-baseline dagwick-baseline.json` records the problems
+  found today, and `dagwick check --baseline dagwick-baseline.json` then shows
+  and fails on only the problems that are not in it.
+  - A problem is matched by its DAG, its check and what it is about (a task,
+    an import, the kind of secret), never by line number, so editing a DAG
+    file doesn't break the baseline.
+  - Fixed problems are listed as "can be removed from the baseline", so it
+    only shrinks. `--write-baseline` updates only the DAGs it checks, so it is
+    safe to run on one file.
+  - The file is sorted JSON with one problem per line, so changes to it are
+    easy to review.
+  - It works with every `--format` and with the `dagwick` pre-commit hook
+    (`args: [--baseline, dagwick-baseline.json]`). A new fuzz target feeds the
+    reader random files. See "Adopt it in an existing repository" in
+    `docs/linting.md`.
 - **Acks that expire** (#106). An ack comment can end on a date:
   `# dagwick: ack retries -- waiting on idempotent loader, until 2027-03-01`.
   After that day the check counts again, and the DAG tab and `dagwick check`
@@ -44,6 +85,17 @@ All notable changes to this project are documented here. The format follows
   branches of plum blossom reach in from the bottom corners. Drawn behind
   Airflow's page, it shows by itself on its dates, can be applied from the
   **Themes** tab, and stands still for viewers who prefer reduced motion.
+- **Run health verdict and run strip** (#151). The run health panel now opens
+  with one sentence that says what the numbers mean: *Healthy*, *Flaky*
+  (fails about 1 run in N, mostly in one task, recovers on the next run, or
+  tasks that keep needing a retry), *Broken since <date>* (the last runs
+  failed, in which task), *Stale* (no success for two usual gaps between
+  runs), *Last run failed*, *Getting slower*, or *Not enough runs*. Below it,
+  a strip of the newest 90 runs in the window, oldest to newest, one square
+  per run: coloured by state, taller when it failed, each a link to the run
+  in Airflow with its state and failing task in the label. The tiles stay
+  below as the detail. `/dagwick/api/health` returns the new `verdict`,
+  `strip` and `earlier_median_seconds` fields.
 - **Is the data fresh?** (#149). Run health compares the last successful run
   with the schedule ("Stale: last success 3 days ago; it runs daily") and
   counts missed runs: expected runs that never started or never finished, for
@@ -60,6 +112,8 @@ All notable changes to this project are documented here. The format follows
   - `--format sarif` prints SARIF 2.1.0 for `github/codeql-action/upload-sarif`,
     so problems show under Security → Code scanning, one rule per rule code.
   - Both point at the file, line and column, and respect `# noqa`.
+  - A SARIF result's fingerprint is made of what the problem is about, never
+    the line of code, so a secret in a DAG file stays out of the log.
   - `--format json` is the same as `--json`, which stays.
   - No new dependency. `docs/linting.md` has a workflow for each.
 - **New Year no longer looks like Dagwick's birthday.** On its dates the
@@ -210,6 +264,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **`dagwick check dags/` named the wrong file for an import error** on
+  Airflow 3.4 (`dags/dags/broken.py`), in the text output, in GitHub
+  annotations and in SARIF.
 - **The owner and tag filters on the fleet page can be cleared with one
   click:** while a filter is set, an × in the box resets it to "All owners" or
   "All tags".

@@ -51,13 +51,20 @@ def _inputs() -> list[bytes]:
         b"default_args['start_date'] = now()\nDAG('d', start_date=S, default_args=dict(x | y))\n",
         b"(" * 300 + b")" * 300,
         b"def f(:\n\t\x0c'''",
+        b'{"version": 1, "problems": [{"dag_id": "d", "check": "c", "item": "\\ud800 \xc3\xbc",'
+        b' "count": 3, "file": "//x/../y.py"}, {"dag_id": "d", "check": "c", "file": "z"},'
+        b' {"dag_id": "e", "check": "c", "file": "a\\u0000b"}, {"dag_id": "f", "check": "c",'
+        b' "file": "."}]}',
+        b'{"version": 1, "problems": [' + b"[" * 5000 + b"]}",
+        b'{"version": 1, "problems": [{"dag_id": "d", "check": "c", "count": 1' + b"0" * 5000,
+        b'{"version": 2, "problems": []}',
     ]
     fixed += [path.read_bytes() for path in sorted(DAGS.glob("*.py"))]
     fixed += [rng.randbytes(rng.randint(1, 200)) for _ in range(50)]
     return fixed
 
 
-@pytest.mark.parametrize("name", ["fuzz_settings", "fuzz_dag_source", "fuzz_fix"])
+@pytest.mark.parametrize("name", ["fuzz_settings", "fuzz_dag_source", "fuzz_fix", "fuzz_baseline"])
 def test_fuzz_target_accepts_inputs(name):
     target = _target(name)
     for data in _inputs():

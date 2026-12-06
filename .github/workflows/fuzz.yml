@@ -7,8 +7,13 @@ name: Fuzz
 # A pull request that changes no Python code (UI, docs, CI) skips the fuzz job.
 # The job still reports, as skipped, so the required "fuzz" check passes. The
 # fuzz targets' past crashes also run on every PR as tests/test_fuzz_targets.py.
+#
+# In the merge queue (merge_group) the fuzz job is skipped and reports as
+# skipped, so the required check passes: the PR was already fuzzed, and CI runs
+# the crash corpus again on the merged result.
 on:
   pull_request:
+  merge_group:
   schedule:
     - cron: "13 3 * * 0"
   workflow_dispatch:
@@ -48,8 +53,10 @@ jobs:
     needs: changes
     # Skip only when "changes" succeeded and found no Python code. On schedule and
     # dispatch "changes" is skipped, and if it fails, fuzz runs to be safe.
+    # Never in the merge queue (see the note at the top).
     if: >-
       !cancelled() &&
+      github.event_name != 'merge_group' &&
       !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -59,6 +66,10 @@ jobs:
           language: python
           sanitizer: address
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          # The bad-build check (runs each target to catch a broken C/C++ build)
+          # took ~3.5 of the ~8 minutes on PRs. Python targets gain little from
+          # it, and a broken target still fails in run_fuzzers.
+          bad-build-check: false
 
       - uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
         with:

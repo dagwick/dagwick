@@ -19,7 +19,7 @@ import inspect
 import logging
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from enum import Enum
 from importlib.metadata import entry_points
@@ -37,7 +37,7 @@ BUILTIN_PACK = "dagwick"
 
 
 class Status(str, Enum):  # str mixin: StrEnum needs Python 3.11
-    PASS = "pass"
+    PASS = "pass"  # noqa: S105 - a check status, not a password
     WARN = "warn"  # half the points: works, but could be better
     FAIL = "fail"
     SKIP = "skip"  # check does not apply to this DAG; excluded from the score
@@ -62,11 +62,14 @@ class Finding:
     """What a check function returns.
 
     ``items`` names what is affected (usually task_ids) so the UI can point at it.
+    ``line`` is the line of the DAG file where the fix goes (1-based), when the
+    check knows it. Leave it ``None`` and Dagwick finds the line itself.
     """
 
     status: Status
     message: str
     items: tuple[str, ...] = ()
+    line: int | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,7 @@ class CheckResult:
     pack: str = BUILTIN_PACK  # the distribution that registered the check
     why: str = ""  # why the check matters; set only when the check needs work
     code: str = ""  # the rule code, e.g. DW101
+    line: int | None = None  # where in the DAG file to look; set only when the check needs work
 
 
 _REGISTRY: dict[str, CheckSpec] = {}
@@ -316,6 +320,30 @@ def _acknowledge(
     return _AckOutcome(Status.ACK, ack.reason, note, until)
 
 
+def _given_line(finding: Finding) -> int | None:
+    """``finding.line`` when it is a usable line number (packs may return anything)."""
+    line = finding.line
+    return line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else None
+
+
+def _locate(dag_id: str, results: list[CheckResult], source: str) -> list[CheckResult]:
+    """Fill ``line`` on the checks that need work and don't name a line themselves.
+
+    The line is the first place ``dagwick check`` reports for the check, found in the
+    source with ``ast`` (never run).
+    """
+    from dagwick.lint import Locator, diagnostics
+
+    pending = [r for r in results if r.line is None and r.status in ("fail", "warn")]
+    if not pending:
+        return results
+    report = {"dag_id": dag_id, "checks": [asdict(r) for r in pending]}
+    first: dict[str, int] = {}
+    for d in diagnostics(report, Locator(source), {}):
+        first[d.check_id] = min(d.line, first.get(d.check_id, d.line))
+    return [replace(r, line=first[r.id]) if r.id in first else r for r in results]
+
+
 def score_dag(
     dag: Any, context: Context | None = None, scoring: Scoring | None = None
 ) -> dict[str, Any]:
@@ -359,8 +387,11 @@ def score_dag(
                 pack=spec.pack,
                 why=spec.why if needs_work else "",
                 code=spec.code,
+                line=_given_line(finding) if needs_work else None,
             )
         )
+    if context.source:
+        results = _locate(dag.dag_id, results, context.source)
 
     score = round(earned / possible * 100, 1) if possible else 0.0
     counts = {s.value: sum(r.status == s.value for r in results) for s in Status}

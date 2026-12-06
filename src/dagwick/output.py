@@ -115,6 +115,11 @@ def github(found: Sequence[Problem], errors: dict[str, str], root: Path) -> str:
     return "".join(line + "\n" for line in out)
 
 
+def github_notice(title: str, text: str) -> str:
+    """A notice in the run's summary, about no file in particular."""
+    return _command("notice", {"title": title}, text) + "\n"
+
+
 # SARIF 2.1.0 ----------------------------------------------------------------------
 
 

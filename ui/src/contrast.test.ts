@@ -47,4 +47,12 @@ describe("text contrast (WCAG AA, #59)", () => {
     expect(contrast(token("text"), token("border"))).toBeGreaterThanOrEqual(AA);
     expect(STYLES.match(/\.dagwick-count \{[^}]*\}/)![0]).toContain("color: var(--dagwick-text)");
   });
+
+  it("keeps the run health verdict readable on its tinted background (#151)", () => {
+    for (const tone of ["pass", "warn", "fail"]) {
+      expect(contrast(token(tone), token(`${tone}-bg`)), tone).toBeGreaterThanOrEqual(AA);
+      expect(contrast(token("text"), token(`${tone}-bg`)), tone).toBeGreaterThanOrEqual(AA);
+      expect(STYLES).toContain(`.dagwick-verdict--${tone} strong { color: var(--dagwick-${tone}); }`);
+    }
+  });
 });

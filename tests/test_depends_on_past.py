@@ -8,6 +8,7 @@ stuck at once. Every DAG here goes through serialization, as the api-server read
 
 from __future__ import annotations
 
+import itertools
 from datetime import datetime
 from textwrap import dedent
 
@@ -29,7 +30,7 @@ def build(*, tasks=("extract", "load"), per_task=None, **dag_args):
     dag_args.setdefault("schedule", "@daily")
     with DAG("orders", start_date=START, **dag_args) as dag:
         made = [EmptyOperator(task_id=t, **(per_task or {}).get(t, {})) for t in tasks]
-        for upstream, downstream in zip(made, made[1:], strict=False):
+        for upstream, downstream in itertools.pairwise(made):
             upstream >> downstream
     return roundtrip(dag)
 

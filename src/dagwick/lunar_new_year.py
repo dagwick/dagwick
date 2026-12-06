@@ -290,7 +290,7 @@ def _plum(seed: int, side: int) -> Branch:
         buds.append((x, y))
         bloom(x - side * 1.5, y + 4, rng.uniform(0.9, 1.2))
 
-    grow(side == 1 and 12 or W - 12, H + 4, 40, 36, 8, 6)
+    grow((side == 1 and 12) or W - 12, H + 4, 40, 36, 8, 6)
     return wood, flowers, buds
 
 

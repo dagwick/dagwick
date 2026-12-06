@@ -151,24 +151,42 @@ export function MiniRing({ score, grade }: { score: number; grade: Grade }) {
   );
 }
 
-type LinkComponent = ComponentType<{ to: string; className?: string; children: ReactNode }>;
+type ExtraProps = { title?: string; "aria-label"?: string };
 
-/** In-app link using Airflow's router when available (no full page reload). */
-export function DagLink({ dagId, children, className }: { dagId: string; children: ReactNode; className?: string }) {
-  const Link = (globalThis as { ReactRouterDOM?: { Link?: LinkComponent } }).ReactRouterDOM?.Link;
-  const to = `/dags/${encodeURIComponent(dagId)}/plugin/${DAG_TAB_ROUTE}`;
+/** A link to a page of Airflow's UI, using its router when available (no full page reload). */
+export function AirflowLink({
+  to,
+  children,
+  className,
+  ...extra
+}: { to: string; children: ReactNode; className?: string } & ExtraProps) {
+  const Link = (globalThis as { ReactRouterDOM?: { Link?: ComponentType<{ to: string } & Record<string, unknown>> } })
+    .ReactRouterDOM?.Link;
   if (Link)
     return (
-      <Link to={to} className={className}>
+      <Link to={to} className={className} {...extra}>
         {children}
       </Link>
     );
   return (
-    <a href={new URL(to.slice(1), document.baseURI).href} className={className}>
+    <a href={new URL(to.slice(1), document.baseURI).href} className={className} {...extra}>
       {children}
     </a>
   );
 }
+
+/** In-app link to a DAG's Dagwick tab. */
+export function DagLink({ dagId, children, className }: { dagId: string; children: ReactNode; className?: string }) {
+  return (
+    <AirflowLink to={`/dags/${encodeURIComponent(dagId)}/plugin/${DAG_TAB_ROUTE}`} className={className}>
+      {children}
+    </AirflowLink>
+  );
+}
+
+/** Airflow 3's page for one DAG run. */
+export const runPath = (dagId: string, runId: string) =>
+  `/dags/${encodeURIComponent(dagId)}/runs/${encodeURIComponent(runId)}`;
 
 export const brandEyebrow = (section: string) => (
   <div className="dagwick-eyebrow">
