@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -51,7 +52,7 @@ def test_passing_checks_and_unknown_source_have_no_line(average):
 
 class FakeDag:
     dag_id = "fake"
-    tasks: list = []
+    tasks: ClassVar[list] = []
 
 
 SOURCE = "from airflow.sdk import DAG\n\nwith DAG(dag_id='fake'):\n    pass\n\nX = 1\n"

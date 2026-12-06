@@ -37,7 +37,7 @@ BUILTIN_PACK = "dagwick"
 
 
 class Status(str, Enum):  # str mixin: StrEnum needs Python 3.11
-    PASS = "pass"
+    PASS = "pass"  # noqa: S105 - a check status, not a password
     WARN = "warn"  # half the points: works, but could be better
     FAIL = "fail"
     SKIP = "skip"  # check does not apply to this DAG; excluded from the score

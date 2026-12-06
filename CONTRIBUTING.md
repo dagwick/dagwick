@@ -32,6 +32,8 @@ in a browser at 1280 × 640 and take a screenshot (or use headless Chrome with
 3. **Add tests** for every behavioural change. `uv run pytest` must pass with
    coverage of at least 70 %.
 4. **Lint and format:** `uv run ruff check` and `uv run ruff format`.
+   Warnings are errors: the strict Ruff rules (bandit included), any warning
+   in `pytest` and `tsc --strict` in the UI build all fail CI.
 5. **UI changes:** run `npm run build` in `ui/` and commit the updated
    `src/dagwick/static/dagwick.js`.
 6. **Document user-facing changes** in `CHANGELOG.md` under *Unreleased*.

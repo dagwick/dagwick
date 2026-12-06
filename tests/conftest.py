@@ -6,11 +6,11 @@ import tempfile
 os.environ.setdefault("AIRFLOW_HOME", tempfile.mkdtemp(prefix="dagwick-test-"))
 os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
 
-from pathlib import Path  # noqa: E402
+from pathlib import Path
 
-import pytest  # noqa: E402
+import pytest
 
-try:  # noqa: E402
+try:
     from airflow.serialization.serialized_objects import DagSerialization
 except ImportError:
     from airflow.serialization.serialized_objects import SerializedDAG as DagSerialization
@@ -71,4 +71,5 @@ def airflow_db(monkeypatch):
             yield session
 
     monkeypatch.setattr(airflow_session, "create_session", create_session)
-    return engine
+    yield engine
+    engine.dispose()

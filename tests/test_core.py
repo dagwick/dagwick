@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from dagwick import core
@@ -8,7 +10,7 @@ from dagwick.core import Category, Finding, Status, check, grade_for, score_dag
 
 class FakeDag:
     dag_id = "fake"
-    tasks: list = []
+    tasks: ClassVar[list] = []
 
 
 @pytest.fixture

@@ -72,7 +72,7 @@ def is_placeholder(value: str) -> bool:
     v = value.strip()
     if len(v) < 4 or any(c.isspace() for c in v):
         return True
-    if "{{" in v or "${" in v or "{" in v and "}" in v:
+    if "{{" in v or "${" in v or ("{" in v and "}" in v):
         return True
     if v.startswith("<") and v.endswith(">"):
         return True

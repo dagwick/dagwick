@@ -1,7 +1,7 @@
 import { fetchHealth, useLoad } from "./api";
 import { AirflowLink, runPath } from "./components";
 import { FreshnessLine } from "./Freshness";
-import type { FailingStreak, FailingTask, RunHealth as Health, StripRun, Verdict, VerdictKind } from "./types";
+import type { FailingStreak, FailingTask, FlakyTask, RunHealth as Health, StripRun, Verdict, VerdictKind } from "./types";
 
 export function duration(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)} s`;
@@ -56,7 +56,8 @@ export function VerdictLine({ verdict }: { verdict: Verdict }) {
 
 /** What a square says to screen readers and on hover: the state is never colour alone. */
 export function runLabel(run: StripRun, now?: number): string {
-  const state = run.state === "failed" && run.failed_task ? `failed in ${run.failed_task}` : run.state;
+  let state = run.state === "failed" && run.failed_task ? `failed in ${run.failed_task}` : run.state;
+  if (run.state === "failed" && run.flaky) state = `flaky run, ${state}; the next run passed with the same code`;
   return `${run.run_id}: ${state}${run.end ? `, ${ago(run.end, now)}` : ""}`;
 }
 
@@ -72,7 +73,7 @@ export function RunStrip({ runs, total, dagId, now }: { runs: StripRun[]; total:
             <li key={r.run_id}>
               <AirflowLink
                 to={runPath(dagId, r.run_id)}
-                className={`dagwick-run dagwick-run--${r.state === "failed" ? "failed" : r.state === "success" ? "success" : "other"}`}
+                className={`dagwick-run dagwick-run--${r.state === "failed" ? (r.flaky ? "failed dagwick-run--flaky" : "failed") : r.state === "success" ? "success" : "other"}`}
                 title={label}
                 aria-label={label}
               >
@@ -93,10 +94,29 @@ export function RunStrip({ runs, total, dagId, now }: { runs: StripRun[]; total:
 
 /** Airflow UI path to a task instance's log (its page opens on Logs), for the given try. */
 export function logPath(dagId: string, task: FailingTask): string {
+  return tryPath(dagId, task.last_run_id, task.task_id, task.last_map_index, task.last_try_number);
+}
+
+/** Log of the failed try before a flaky task succeeded. */
+export function flakyLogPath(dagId: string, task: FlakyTask): string {
+  return tryPath(dagId, task.last_run_id, task.task_id, task.last_map_index, task.failed_try_number);
+}
+
+function tryPath(dagId: string, runId: string, taskId: string, mapIndex: number | null, tryNumber: number | null): string {
   const e = encodeURIComponent;
-  let path = `/dags/${e(dagId)}/runs/${e(task.last_run_id)}/tasks/${e(task.task_id)}`;
-  if (task.last_map_index !== null) path += `/mapped/${task.last_map_index}`;
-  return task.last_try_number ? `${path}?try_number=${task.last_try_number}` : path;
+  let path = `/dags/${e(dagId)}/runs/${e(runId)}/tasks/${e(taskId)}`;
+  if (mapIndex !== null) path += `/mapped/${mapIndex}`;
+  return tryNumber ? `${path}?try_number=${tryNumber}` : path;
+}
+
+export function retriedText(task: FlakyTask, runs: number): string {
+  return `needed a retry in ${task.retried_runs} of ${runs} ${runs === 1 ? "run" : "runs"}`;
+}
+
+export function flakyRunsText(n: number): string {
+  return n === 1
+    ? "1 failed run passed on the next run with the same code: a flaky run, not a broken one"
+    : `${n} failed runs passed on the next run with the same code: flaky runs, not broken ones`;
 }
 
 export function day(iso: string): string {
@@ -159,6 +179,7 @@ export function HealthPanel({ health, now, dagId }: { health: Health; now?: numb
         </>
       )}
       {h.runs > 0 && <FailingTasks health={h} dagId={dagId} now={now} />}
+      {h.runs > 0 && <FlakyTasks health={h} dagId={dagId} now={now} />}
     </section>
   );
 }
@@ -188,6 +209,36 @@ function FailingTasks({ health, dagId, now }: { health: Health; dagId?: string; 
           )}
         </ul>
       )}
+    </div>
+  );
+}
+
+function FlakyTasks({ health, dagId, now }: { health: Health; dagId?: string; now?: number }) {
+  const tasks = health.flaky_tasks ?? [];
+  const flakyRuns = health.flaky_runs ?? 0;
+  if (!tasks.length && !flakyRuns) return null;
+  const more = (health.flaky_tasks_total ?? tasks.length) - tasks.length;
+  return (
+    <div className="dagwick-failing dagwick-flaky" aria-label="Flaky tasks">
+      <p className="dagwick-flaky-title">Flaky: only succeed after a retry</p>
+      {tasks.length > 0 && (
+        <ul className="dagwick-failing-list">
+          {tasks.map((t) => (
+            <li key={t.task_id}>
+              <code>{t.task_id}</code>
+              <span>{retriedText(t, health.runs)}</span>
+              {t.last_retried && <span className="dagwick-muted">last {ago(t.last_retried, now)}</span>}
+              {dagId && <AirflowLink to={flakyLogPath(dagId, t)}>Log of the failed try</AirflowLink>}
+            </li>
+          ))}
+          {more > 0 && (
+            <li className="dagwick-muted">
+              and {more} more {more === 1 ? "task" : "tasks"}
+            </li>
+          )}
+        </ul>
+      )}
+      {flakyRuns > 0 && <p className="dagwick-muted dagwick-flaky-runs">{flakyRunsText(flakyRuns)}</p>}
     </div>
   );
 }

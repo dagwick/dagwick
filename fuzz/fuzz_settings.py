@@ -10,6 +10,7 @@ Run with Atheris (Linux), or through ClusterFuzzLite (.clusterfuzzlite/):
 
 from __future__ import annotations
 
+import itertools
 import logging
 import sys
 
@@ -43,7 +44,7 @@ def TestOneInput(data: bytes) -> None:
     assert tuple(letter for letter, _ in grades) == GRADE_LETTERS, grades
     thresholds = [t for _, t in grades]
     assert all(0 <= t <= 100 for t in thresholds), grades
-    assert all(a > b for a, b in zip(thresholds, thresholds[1:], strict=False)), grades
+    assert all(a > b for a, b in itertools.pairwise(thresholds)), grades
     assert grade_for(100.0, grades) == "A", grades
 
     Scoring(disabled=disabled, weights=weights, grades=grades).key  # noqa: B018
