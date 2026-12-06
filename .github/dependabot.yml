@@ -42,3 +42,8 @@ updates:
     target-branch: dev
     schedule:
       interval: weekly
+  - package-ecosystem: pip
+    directory: /demo
+    target-branch: dev
+    schedule:
+      interval: weekly
