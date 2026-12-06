@@ -5,6 +5,8 @@
     disabled_checks = file_name, naming       # check ids left out of every score
     weights = retries:20, tags:2              # check id:points (positive whole numbers)
     grades = A:90, B:75, C:60, D:40           # lowest score for each grade
+    reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2,
+                  quiet_days:7, min_runs:5    # Run reliability level (never scored)
 
 Each value can also be set with an env var, for example AIRFLOW__DAGWICK__WEIGHTS.
 Every setting is optional. An invalid value is logged and ignored: it never
@@ -175,3 +177,53 @@ def scoring() -> Scoring:
         weights=parse_weights(_read("weights")),
         grades=parse_grades(_read("grades")),
     )
+
+
+# The Run reliability level (#169): never part of the score.
+DEFAULT_RELIABILITY: dict[str, float] = {
+    "reliable_success": 98.0,  # reliable at or above this success rate (%)
+    "unreliable_success": 90.0,  # unreliable below this success rate (%)
+    "reliable_retry_rate": 2.0,  # reliable only below this share of retried tasks (%)
+    "quiet_days": 7,  # reliable only with no failed run in this many days
+    "min_runs": 5,  # fewer finished runs than this: not enough runs for a level
+}
+_PERCENTS = ("reliable_success", "unreliable_success", "reliable_retry_rate")
+
+
+def parse_reliability(raw: str | None) -> dict[str, float]:
+    """Reliability thresholds; names not given keep their default.
+
+    Percentages must be from 0 to 100 and ``quiet_days`` / ``min_runs`` positive whole
+    numbers; anything else is logged and ignored. When ``unreliable_success`` ends up
+    above ``reliable_success``, both success thresholds fall back to the default.
+    """
+    result = dict(DEFAULT_RELIABILITY)
+    for name, value in _pairs(raw, "reliability"):
+        if name not in result:
+            log.warning("dagwick: ignoring reliability %r (known: %s)", name, ", ".join(result))
+            continue
+        try:
+            number = float(value)
+        except ValueError:
+            number = float("nan")
+        percent = name in _PERCENTS
+        valid = 0 <= number <= 100 if percent else number >= 1 and number.is_integer()
+        if not valid:
+            what = "0 to 100" if percent else "a positive whole number"
+            log.warning("dagwick: ignoring reliability %s:%r (use %s)", name, value, what)
+            continue
+        result[name] = number if percent else int(number)
+    if result["unreliable_success"] > result["reliable_success"]:
+        log.warning(
+            "dagwick: ignoring reliability success thresholds %r (need unreliable_success "
+            "<= reliable_success); using the defaults",
+            raw,
+        )
+        for name in ("reliable_success", "unreliable_success"):
+            result[name] = DEFAULT_RELIABILITY[name]
+    return result
+
+
+def reliability() -> dict[str, float]:
+    """The reliability thresholds from Airflow's configuration (defaults when unset)."""
+    return parse_reliability(_read("reliability"))
