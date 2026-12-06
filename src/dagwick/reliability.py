@@ -36,6 +36,7 @@ source; ``tests/test_reliability.py`` has the cases):
 
 from __future__ import annotations
 
+import logging
 import statistics
 from bisect import bisect_right
 from collections import Counter, defaultdict
@@ -45,6 +46,10 @@ from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from itertools import accumulate, pairwise
 from typing import Any
+
+from dagwick.settings import DEFAULT_RELIABILITY
+
+log = logging.getLogger(__name__)
 
 TOP_TASKS = 3  # tasks named under the time lost, most first
 # "Waits longer than it runs": the median wait beats the median run time, and is at
@@ -1085,9 +1090,61 @@ def _last(runs: Sequence[Run], state: str | None = None) -> dict[str, Any] | Non
     return None
 
 
-def summary(runs: Sequence[Run], now: datetime) -> dict[str, Any]:
-    """The counts behind the summary strip (#169 adds to it): over every run in the
-    window. A run whose task counts weren't read is left out of the retry rate."""
+def _recent_failures(runs: Iterable[Run], now: datetime, days: float) -> int:
+    since = _ts(now) - days * 86400
+    return sum(
+        1 for r in runs if _state(r.state) == "failed" and r.end is not None and _ts(r.end) >= since
+    )
+
+
+def schedule_freshness(data: Any, runs: Sequence[Run], now: datetime) -> dict[str, Any]:
+    """Is the data fresh? ``dagwick.freshness.assess`` (#149) over the window's runs, so
+    no query is added: ``data`` is the serialized DAG and ``runs`` the finished runs.
+
+    The last success and the first run are the window's. A DAG whose last success is
+    older than the window has none here, and is stale once the window's first run is
+    more than two intervals old, as ``assess`` does for a DAG that never succeeded.
+    """
+    from dagwick.freshness import _timestamp, assess, read_schedule
+
+    dag = (data or {}).get("dag") or {}
+    successes = [r.end for r in runs if _state(r.state) == "success" and r.end is not None]
+    afters = [r.run_after for r in runs if r.run_after is not None]
+
+    def count_finished(since: datetime, until: datetime) -> int:
+        lo, hi = _ts(since), _ts(until)
+        return sum(
+            1
+            for r in runs
+            if _state(r.run_type) == "scheduled"
+            and r.run_after is not None
+            and lo < _ts(r.run_after) <= hi
+        )
+
+    fresh = assess(
+        read_schedule(dag.get("timetable")),
+        now=now,
+        last_success=max(successes, key=_ts) if successes else None,
+        first_run=min(afters, key=_ts) if afters else None,
+        start_date=_timestamp(dag.get("start_date")),
+        end_date=_timestamp(dag.get("end_date")),
+        is_paused=False,
+        count_finished=count_finished,
+    )
+    keys = ("scheduled", "no_schedule_reason", "expected_interval_seconds", "stale")
+    return {key: fresh[key] for key in keys}
+
+
+def summary(
+    runs: Sequence[Run],
+    now: datetime,
+    freshness: Mapping[str, Any] | None = None,
+    settings: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The numbers behind the summary strip (#169): over every run in the window.
+    A run whose task counts weren't read is left out of the retry rate. ``freshness``
+    comes from ``schedule_freshness``; None when the schedule could not be read."""
+    quiet_days = int(_thresholds(settings)["quiet_days"])
     runs = _newest_first(runs)
     succeeded = sum(1 for r in runs if _state(r.state) == "success")
     failed = sum(1 for r in runs if _state(r.state) == "failed")
@@ -1104,15 +1161,149 @@ def summary(runs: Sequence[Run], now: datetime) -> dict[str, Any]:
         "retry_rate": _pct(retried, finished),
         "last_run": _last(runs),
         "last_failure": _last(runs, "failed"),
+        "last_success": _last(runs, "success"),
+        "quiet_days": quiet_days,
+        "failed_recently": _recent_failures(runs, now, quiet_days),
+        "freshness": dict(freshness) if freshness is not None else None,
         "reason": None if runs else "no_runs",
     }
 
 
+LEVELS = {
+    "not_enough_runs": "Not enough runs",
+    "unreliable": "Unreliable",
+    "at_risk": "At risk",
+    "reliable": "Reliable",
+}
+
+
+def _thresholds(settings: Mapping[str, Any] | None) -> dict[str, float]:
+    """The level thresholds: ``settings`` (``dagwick.settings.reliability``) over the
+    defaults. Other keys of ``settings`` belong to other sections."""
+    settings = settings or {}
+    return {name: settings.get(name, value) for name, value in DEFAULT_RELIABILITY.items()}
+
+
+def _percent(value: float) -> str:
+    return f"{value:g}%"
+
+
+def _plural(n: int, word: str) -> str:
+    return f"{n} {word}" if n == 1 else f"{n} {word}s"
+
+
+def _stale_text(freshness: Mapping[str, Any], last_success: Run | None, now: datetime) -> str:
+    from dagwick.health import _ago, _every
+
+    if last_success is not None and last_success.end is not None:
+        text = f"Last success {_ago(now - _utc(last_success.end))}"
+    else:
+        text = f"No successful run in {WINDOW_DAYS} days"
+    interval = freshness.get("expected_interval_seconds")
+    return f"{text}; it runs {_every(interval)}" if interval else text
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
 def reliability_level(
-    runs: Sequence[Run], tries: Sequence[Try], now: datetime, settings: Mapping[str, Any]
+    runs: Sequence[Run],
+    tries: Sequence[Try],
+    now: datetime,
+    settings: Mapping[str, Any] | None,
+    freshness: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Reliable, at risk or unreliable (#169). Not written yet."""
-    return {"reason": NOT_IMPLEMENTED}
+    """Can I rely on this DAG? Reliable, at risk or unreliable (#169). Never scored.
+
+    The first rule that matches wins:
+
+    1. Not enough runs: fewer than ``min_runs`` finished runs in the window.
+    2. Unreliable: the last finished run failed, the success rate is below
+       ``unreliable_success``, or the data is stale (``freshness``, #149; a DAG
+       without a schedule is never stale).
+    3. Reliable: success rate at least ``reliable_success``, retry rate below
+       ``reliable_retry_rate`` and no failed run in the last ``quiet_days``.
+    4. At risk: everything else.
+
+    ``reasons`` say why, as codes plus text, every matching one (for Reliable, the
+    rules it passed). ``tries`` is unused: the retry rate comes from the runs' counts,
+    which cover the whole window.
+    """
+    th = _thresholds(settings)
+    runs = _newest_first(runs)
+    finished = [r for r in runs if _state(r.state) in FINISHED]
+    succeeded = sum(1 for r in finished if _state(r.state) == "success")
+    success_rate = _pct(succeeded, len(finished))
+    counted = [r for r in runs if r.tasks_finished is not None and r.tasks_retried is not None]
+    retry_rate = _pct(
+        sum(r.tasks_retried or 0 for r in counted), sum(r.tasks_finished or 0 for r in counted)
+    )
+    quiet_days = int(th["quiet_days"])
+    recent = _recent_failures(finished, now, quiet_days)
+
+    def result(level: str, reasons: list[dict[str, str]]) -> dict[str, Any]:
+        return {
+            "level": level,
+            "label": LEVELS[level],
+            "reasons": reasons,
+            "thresholds": th,
+            "reason": "not_enough_runs" if level == "not_enough_runs" else None,
+        }
+
+    def why(code: str, text: str) -> dict[str, str]:
+        return {"code": code, "text": text}
+
+    min_runs = int(th["min_runs"])
+    if len(finished) < min_runs:
+        return result(
+            "not_enough_runs",
+            [
+                why(
+                    "not_enough_runs",
+                    f"{_plural(len(finished), 'finished run')} in {WINDOW_DAYS} days; "
+                    f"{min_runs} needed",
+                )
+            ],
+        )
+
+    unreliable = []
+    if _state(finished[0].state) == "failed":
+        unreliable.append(why("last_run_failed", "The last run failed"))
+    if success_rate is not None and success_rate < th["unreliable_success"]:
+        unreliable.append(
+            why(
+                "low_success_rate",
+                f"{_percent(success_rate)} of runs succeeded "
+                f"(below {_percent(th['unreliable_success'])})",
+            )
+        )
+    fresh = freshness or {}
+    if fresh.get("stale") and not fresh.get("no_schedule_reason"):
+        last_success = next((r for r in finished if _state(r.state) == "success"), None)
+        unreliable.append(why("stale", _stale_text(fresh, last_success, now)))
+    if unreliable:
+        return result("unreliable", unreliable)
+
+    passed, failed = [], []
+    rate_text = f"{_percent(success_rate)} of runs succeeded"
+    if success_rate >= th["reliable_success"]:
+        passed.append(why("success_rate", rate_text))
+    else:
+        failed.append(
+            why("success_rate", f"{rate_text} (reliable needs {_percent(th['reliable_success'])})")
+        )
+    if retry_rate is None or retry_rate < th["reliable_retry_rate"]:
+        if retry_rate is not None:
+            passed.append(why("retry_rate", f"{_percent(retry_rate)} of tasks retried"))
+    else:
+        failed.append(why("retry_rate", f"{_percent(retry_rate)} of tasks retried"))
+    days = _plural(quiet_days, "day")
+    if recent:
+        failed.append(why("recent_failure", f"{_plural(recent, 'failed run')} in the last {days}"))
+    else:
+        passed.append(why("recent_failure", f"No failed run in the last {days}"))
+    return result("at_risk", failed) if failed else result("reliable", passed)
 
 
 def duration_drift(
@@ -1284,14 +1475,17 @@ def summarise_reliability(
     graph_version: str | None = None,
     limits: Limits | None = None,
     pools: Mapping[str, int] | None = None,
+    freshness: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The ``/dagwick/api/reliability`` response from plain records: no database.
 
     ``runs`` are the window's finished runs and ``tries`` the tries of the newest
     DETAIL_RUNS of them (others are ignored). ``graph`` is the latest task graph, of
     DAG version ``graph_version``; ``graphs`` the graphs of the versions runs used.
-    ``limits`` and ``pools`` only feed the time-lost hints. ``settings`` is reserved for
-    section thresholds. Durations are seconds, timestamps ISO 8601 UTC.
+    ``limits`` and ``pools`` only feed the time-lost hints. ``settings`` holds section
+    thresholds (``dagwick.settings.reliability`` for the level) and ``freshness`` is
+    ``schedule_freshness`` (None: unknown, never stale). Durations are seconds,
+    timestamps ISO 8601 UTC.
     """
     settings = settings or {}
     graphs = graphs or {}
@@ -1310,8 +1504,8 @@ def summarise_reliability(
             "graph_version": graph_version,
             "graph_versions": _versions(detail, graph_version, graphs),
         },
-        "level": reliability_level(runs, detail_tries, now, settings),
-        "summary": summary(runs, now),
+        "level": reliability_level(runs, detail_tries, now, settings, freshness),
+        "summary": summary(runs, now, freshness, settings),
         "critical_path": critical_path(detail, detail_tries, graph, now, graphs),
         "drift": duration_drift(runs, detail_tries, graph, now, settings),
         "retries": retry_outcomes(runs, detail_tries, now, settings),
@@ -1496,13 +1690,22 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
         latest_version = _text(stored[0].dag_version_id)
         graphs = {_text(s.dag_version_id): task_graph(s.data) for s in stored[1:]}
 
+    from dagwick.settings import reliability as reliability_settings
+
+    try:
+        fresh = schedule_freshness(latest, runs, now)
+    except Exception:  # a timetable we cannot read must not hide the rest of the panel
+        log.exception("dagwick: could not read the schedule of DAG %s", dag_id)
+        fresh = None
     return summarise_reliability(
         runs,
         tries,
         task_graph(latest),
         now,
+        reliability_settings(),
         graphs={v: g for v, g in graphs.items() if v is not None},
         graph_version=latest_version,
         limits=concurrency_limits(latest),
         pools=pools,
+        freshness=fresh,
     )
