@@ -39,6 +39,13 @@ All notable changes to this project are documented here. The format follows
   reasons in its tooltip, plus success rate, retry rate, time since the last
   failure, time lost to retries and queue (#168) and the last run. Never part
   of the score.
+- **Retry outcomes** (#172, supersedes #150). The reliability response's
+  `retries` section lists, per task that retried, whether its retries recovered
+  it or ran out, tagged **Failing**, **Flaky** or **Occasional**, with the run
+  time the retries added and a link to the newest retried try's log. It also
+  counts failed runs that recovered on the next run without a code change.
+  Manual clears are not counted as retries; how they are told apart, and when
+  they can't be, is in [docs/retry-outcomes.md](docs/retry-outcomes.md).
 - **The DAG tab shows where to look** (#102). Each check that needs work shows
   the line of the DAG file next to its message ("line 14"), the same place
   `dagwick check` reports. Score reports (the API and `dagwick check --json`)

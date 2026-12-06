@@ -191,6 +191,30 @@ html.dark .dagwick {
 .dagwick-cp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11px; color: var(--dagwick-muted); }
 .dagwick-cp-legend li { display: flex; align-items: center; gap: 5px; }
 .dagwick-swatch { flex: none; }
+.dagwick-ro-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dagwick-ro-head .dagwick-muted { font-size: 12px; }
+.dagwick-ro-empty { margin: 6px 0 0; font-size: 13px; color: var(--dagwick-pass); }
+.dagwick-ro-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+.dagwick-ro-table th { padding: 4px 8px; text-align: left; font-size: 11px; font-weight: 500; color: var(--dagwick-muted); border-bottom: 1px solid var(--dagwick-border); }
+.dagwick-ro-table td { padding: 5px 8px; vertical-align: middle; border-bottom: 1px solid var(--dagwick-border); }
+.dagwick-ro-task a { color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-decoration: none; }
+.dagwick-ro-task a:hover, .dagwick-ro-task a:focus-visible { text-decoration: underline; color: var(--dagwick-accent-text); }
+.dagwick-ro-marks { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dagwick-ro-more-marks { font-size: 11px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }
+.dagwick-ro-mark--recovered { fill: var(--dagwick-warn); }
+.dagwick-ro-mark--exhausted { fill: var(--dagwick-fail); }
+.dagwick-ro-tag { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1.5; padding: 0 7px; border-radius: 999px; }
+.dagwick-ro-tag--failing { color: var(--dagwick-fail); background: var(--dagwick-fail-bg); }
+.dagwick-ro-tag--flaky { color: var(--dagwick-warn); background: var(--dagwick-warn-bg); }
+.dagwick-ro-tag--occasional { color: var(--dagwick-muted); background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-ro-outcome--recovered { color: var(--dagwick-pass); }
+.dagwick-ro-outcome--exhausted { color: var(--dagwick-fail); }
+.dagwick-ro-overhead { color: var(--dagwick-muted); white-space: nowrap; }
+.dagwick-ro-overhead strong { color: var(--dagwick-text); font-variant-numeric: tabular-nums; }
+.dagwick-ro-more { margin-top: 6px; padding: 2px 8px; font: inherit; font-size: 12px; color: var(--dagwick-accent-text); background: none; border: 1px solid var(--dagwick-border); border-radius: 6px; cursor: pointer; }
+.dagwick-ro-more:hover, .dagwick-ro-more:focus-visible { background: var(--dagwick-surface); }
+.dagwick-ro-more:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-ro-footer { margin: 8px 0 0; font-size: 12px; color: var(--dagwick-muted); }
 @media (prefers-reduced-motion: reduce) { .dagwick-cp-caret { transition: none; } }
 /* Run reliability: summary strip (#169). Cells wrap to a second row at narrow widths; the
    meter's lit step and the level text share one status colour, the others are dimmed. */

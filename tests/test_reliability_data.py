@@ -98,7 +98,8 @@ def test_a_dag_without_runs_says_why_in_every_section(schema):
     assert result["critical_path"]["reason"] == "no_successful_runs"
     assert result["time_lost"]["reason"] == "no_runs"
     assert result["level"]["level"] == "not_enough_runs"
-    for section in ("drift", "retries"):
+    assert result["retries"] == {"tasks": [], "flaky_runs": None, "reason": "no_runs"}
+    for section in ("drift",):
         assert result[section] == {"reason": NOT_IMPLEMENTED}
 
 
