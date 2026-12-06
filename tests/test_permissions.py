@@ -48,6 +48,7 @@ def client(monkeypatch):
         ("/api/score", {"CODE", "TASK_INSTANCE"}),
         ("/api/history", {"CODE", "VERSION"}),
         ("/api/health", {"RUN", "TASK_INSTANCE"}),
+        ("/api/reliability", {"RUN", "TASK_INSTANCE"}),
     ],
 )
 def test_each_dag_endpoint_needs_the_sub_permissions_for_its_data(client, monkeypatch, path, needs):
@@ -55,9 +56,10 @@ def test_each_dag_endpoint_needs_the_sub_permissions_for_its_data(client, monkey
     assert set(api.NEEDS[name]) == needs
     monkeypatch.setattr(api, "_dag_exists", lambda dag_id: True)
     monkeypatch.setattr(api, "_score_by_id", lambda dag_id: {"dag_id": dag_id})
-    from dagwick import health, history
+    from dagwick import health, history, reliability
 
     monkeypatch.setattr(health, "dag_health", lambda dag_id: {"runs": 0})
+    monkeypatch.setattr(reliability, "fetch_reliability", lambda dag_id: {"window": {}})
     monkeypatch.setattr(history, "dag_history", lambda dag_id: {"versions": []})
 
     for missing in needs:  # without any one of them: forbidden

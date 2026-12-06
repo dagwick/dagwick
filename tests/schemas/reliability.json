@@ -1,13 +1,91 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Dagwick Run reliability (GET /dagwick/api/reliability)",
-  "description": "The Run reliability response (#165). #167 adds the endpoint, the window block and the other sections; this file has the sections written so far. Durations are seconds.",
+  "description": "The Run reliability response (#165). Every section has a reason: null when it was worked out, else why not. Sections a later issue fills in (#169, #171, #172) are only their reason so far. Durations are seconds; timestamps ISO 8601 UTC. Not every test document has every key, so the top level requires none; tests/test_reliability_data.py checks the full response has them all.",
   "type": "object",
   "properties": {
+    "window": { "$ref": "#/$defs/window" },
+    "level": { "$ref": "#/$defs/pending" },
+    "summary": { "$ref": "#/$defs/summary" },
     "critical_path": { "$ref": "#/$defs/critical_path" },
+    "drift": { "$ref": "#/$defs/pending" },
+    "retries": { "$ref": "#/$defs/pending" },
     "time_lost": { "$ref": "#/$defs/time_lost" }
   },
+  "additionalProperties": false,
   "$defs": {
+    "timestamp": { "type": ["string", "null"], "format": "date-time" },
+    "reason": {
+      "description": "null when the section was worked out, else why not.",
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "window": {
+      "description": "What the response is based on (#167).",
+      "type": "object",
+      "properties": {
+        "days": { "type": "integer", "minimum": 1 },
+        "runs": { "description": "Finished runs in the window, at most 500.", "type": "integer", "minimum": 0 },
+        "detail_runs": { "description": "The newest runs whose tries were read, at most 60.", "type": "integer", "minimum": 0 },
+        "truncated": { "description": "The window had more finished runs than were read.", "type": "boolean" },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "graph_version": { "description": "The DAG version of the latest task graph.", "type": ["string", "null"] },
+        "graph_versions": {
+          "description": "Detail runs read with the latest graph, with an older version's graph, and with the latest because their version is unknown.",
+          "type": "object",
+          "properties": {
+            "latest": { "type": "integer", "minimum": 0 },
+            "older": { "type": "integer", "minimum": 0 },
+            "unknown": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["latest", "older", "unknown"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["days", "runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions"],
+      "additionalProperties": false
+    },
+    "pending": {
+      "description": "A section a later issue fills in; until then only its reason.",
+      "type": "object",
+      "properties": { "reason": { "$ref": "#/$defs/reason" } },
+      "required": ["reason"]
+    },
+    "last_run": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "run_id": { "type": "string" },
+            "state": { "type": ["string", "null"] },
+            "end": { "$ref": "#/$defs/timestamp" }
+          },
+          "required": ["run_id", "state", "end"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "summary": {
+      "description": "Counts over every run in the window (#167; #169 adds to it).",
+      "type": "object",
+      "properties": {
+        "runs": { "type": "integer", "minimum": 0 },
+        "succeeded": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "success_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "tasks_finished": { "type": "integer", "minimum": 0 },
+        "tasks_retried": { "type": "integer", "minimum": 0 },
+        "retry_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "last_run": { "$ref": "#/$defs/last_run" },
+        "last_failure": { "$ref": "#/$defs/last_run" },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "required": [
+        "runs", "succeeded", "failed", "success_rate", "tasks_finished", "tasks_retried",
+        "retry_rate", "last_run", "last_failure", "reason"
+      ]
+    },
     "span": {
       "description": "[start, end], seconds after the run's start.",
       "type": "array",

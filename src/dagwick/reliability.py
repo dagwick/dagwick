@@ -41,7 +41,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from itertools import accumulate, pairwise
 from typing import Any
@@ -67,18 +67,32 @@ Key = tuple[str, str, int]  # run_id, task_id, map_index: one task instance
 
 @dataclass(frozen=True)
 class Run:
-    """A finished DAG run whose tries were read."""
+    """A finished DAG run: a row of ``dag_run`` (``fetch_reliability``, #167).
+
+    Every timestamp and the version may be None: not recorded, so unknown (never 0).
+    """
 
     run_id: str
     state: str
     start: datetime | None = None
     end: datetime | None = None
     version: str | None = None  # the DAG version it ran, to pick its task graph
+    run_type: str | None = None  # scheduled, manual, backfill, asset_triggered
+    queued: datetime | None = None  # queued_at
+    run_after: datetime | None = None  # when it was due (run_after, else logical_date)
+    # Its task instances that finished (success or failed) and, of those, the ones
+    # that took more than one try. Counted in SQL for every run in the window.
+    tasks_finished: int | None = None
+    tasks_retried: int | None = None
 
 
 @dataclass(frozen=True)
 class Try:
-    """One try of one task instance: a row of ``task_instance`` or of its history."""
+    """One try of one task instance: a row of ``task_instance`` or of its history.
+
+    Read for the last DETAIL_RUNS runs only. ``map_index`` is -1 for a task that isn't
+    mapped; sections group a mapped task's instances as they need (usually by task_id).
+    """
 
     run_id: str
     task_id: str
@@ -95,6 +109,7 @@ class Try:
     rescheduled: bool = False  # it has rows in task_reschedule: a sensor in reschedule mode
     # The earliest start_date of those rows: its row's start_date is only its last poke.
     first_poke: datetime | None = None
+    operator: str | None = None
 
     @cached_property
     def seconds(self) -> tuple[float | None, float | None, float | None, float | None]:
@@ -1016,3 +1031,349 @@ def pool_slots(names: Iterable[str]) -> dict[str, int]:
     with create_session() as session:
         rows = session.execute(select(Pool.pool, Pool.slots).where(Pool.pool.in_(wanted))).all()
     return {pool: int(slots) for pool, slots in rows if slots is not None}
+
+
+# --- The data and the response (#167) -------------------------------------------------
+#
+# ``fetch_reliability`` reads the database (read-only, lazy Airflow imports) into plain
+# records; ``summarise_reliability`` is pure and builds the response from them:
+#
+# - ``runs``: list[Run], the finished runs of the last WINDOW_DAYS days, newest first,
+#   at most MAX_RUNS. Each has its task counts (``tasks_finished``, ``tasks_retried``).
+# - ``tries``: list[Try], every try of every task instance of the newest DETAIL_RUNS
+#   runs: current rows and earlier tries, from ``task_instance`` and its history.
+# - ``graph``: the latest task graph (``task_graph``); ``graphs`` the graph of each DAG
+#   version the detail runs used, by version (``Run.version``).
+#
+# Each section is a function of these that returns a dict with a ``reason``: None when
+# it was worked out, else why not ("no_runs", "not_enough_runs", "no_successful_runs",
+# "no_queue_times", ...), so the UI never guesses.
+
+WINDOW_DAYS = 30
+MAX_RUNS = 500
+DETAIL_RUNS = 60  # runs whose tries are read: keeps a big, busy DAG bounded
+FINISHED = ("success", "failed")
+NOT_IMPLEMENTED = "not_implemented"  # a section a later issue fills in
+
+
+def _iso(value: datetime | None) -> str | None:
+    """ISO 8601 in UTC; naive datetimes (SQLite) are UTC."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def _pct(part: int, whole: int) -> float | None:
+    return round(part / whole * 100, 1) if whole > 0 else None
+
+
+def _newest_first(runs: Iterable[Run]) -> list[Run]:
+    """Newest end first; a run whose end is unknown goes last (stable otherwise)."""
+    return sorted(runs, key=lambda r: (_ts(r.end) is None, -(_ts(r.end) or 0.0)))
+
+
+def _last(runs: Sequence[Run], state: str | None = None) -> dict[str, Any] | None:
+    for r in runs:
+        if state is None or _state(r.state) == state:
+            return {"run_id": r.run_id, "state": _state(r.state), "end": _iso(r.end)}
+    return None
+
+
+def summary(runs: Sequence[Run], now: datetime) -> dict[str, Any]:
+    """The counts behind the summary strip (#169 adds to it): over every run in the
+    window. A run whose task counts weren't read is left out of the retry rate."""
+    runs = _newest_first(runs)
+    succeeded = sum(1 for r in runs if _state(r.state) == "success")
+    failed = sum(1 for r in runs if _state(r.state) == "failed")
+    counted = [r for r in runs if r.tasks_finished is not None and r.tasks_retried is not None]
+    finished = sum(r.tasks_finished or 0 for r in counted)
+    retried = sum(r.tasks_retried or 0 for r in counted)
+    return {
+        "runs": len(runs),
+        "succeeded": succeeded,
+        "failed": failed,
+        "success_rate": _pct(succeeded, succeeded + failed),
+        "tasks_finished": finished,
+        "tasks_retried": retried,
+        "retry_rate": _pct(retried, finished),
+        "last_run": _last(runs),
+        "last_failure": _last(runs, "failed"),
+        "reason": None if runs else "no_runs",
+    }
+
+
+def reliability_level(
+    runs: Sequence[Run], tries: Sequence[Try], now: datetime, settings: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Reliable, at risk or unreliable (#169). Not written yet."""
+    return {"reason": NOT_IMPLEMENTED}
+
+
+def duration_drift(
+    runs: Sequence[Run],
+    tries: Sequence[Try],
+    graph: Graph,
+    now: datetime,
+    settings: Mapping[str, Any],
+) -> dict[str, Any]:
+    """The change in the typical run and what caused it (#171). Not written yet."""
+    return {"reason": NOT_IMPLEMENTED}
+
+
+def retry_outcomes(
+    runs: Sequence[Run], tries: Sequence[Try], now: datetime, settings: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Per task, whether retries recovered it (#172). Not written yet."""
+    return {"reason": NOT_IMPLEMENTED}
+
+
+def _versions(
+    detail: Sequence[Run], graph_version: str | None, graphs: Mapping[str, Graph]
+) -> dict[str, int]:
+    """How many detail runs were read against which task graph."""
+    counts = {"latest": 0, "older": 0, "unknown": 0}
+    for r in detail:
+        if r.version is None or (r.version != graph_version and r.version not in graphs):
+            counts["unknown"] += 1  # drawn with the latest graph
+        elif r.version == graph_version:
+            counts["latest"] += 1
+        else:
+            counts["older"] += 1
+    return counts
+
+
+def summarise_reliability(
+    runs: Iterable[Run],
+    tries: Iterable[Try],
+    graph: Graph,
+    now: datetime,
+    settings: Mapping[str, Any] | None = None,
+    *,
+    graphs: Mapping[str, Graph] | None = None,
+    graph_version: str | None = None,
+    limits: Limits | None = None,
+    pools: Mapping[str, int] | None = None,
+) -> dict[str, Any]:
+    """The ``/dagwick/api/reliability`` response from plain records: no database.
+
+    ``runs`` are the window's finished runs and ``tries`` the tries of the newest
+    DETAIL_RUNS of them (others are ignored). ``graph`` is the latest task graph, of
+    DAG version ``graph_version``; ``graphs`` the graphs of the versions runs used.
+    ``limits`` and ``pools`` only feed the time-lost hints. ``settings`` is reserved for
+    section thresholds. Durations are seconds, timestamps ISO 8601 UTC.
+    """
+    settings = settings or {}
+    graphs = graphs or {}
+    runs = _newest_first(runs)[:MAX_RUNS]
+    detail = runs[:DETAIL_RUNS]
+    ids = {r.run_id for r in detail}
+    detail_tries = [t for t in tries if t.run_id in ids]
+    paths = run_paths(detail, detail_tries, graph, graphs)
+    return {
+        "window": {
+            "days": WINDOW_DAYS,
+            "runs": len(runs),
+            "detail_runs": len(detail),
+            "truncated": len(runs) >= MAX_RUNS,
+            "generated_at": _iso(now),
+            "graph_version": graph_version,
+            "graph_versions": _versions(detail, graph_version, graphs),
+        },
+        "level": reliability_level(runs, detail_tries, now, settings),
+        "summary": summary(runs, now),
+        "critical_path": critical_path(detail, detail_tries, graph, now, graphs),
+        "drift": duration_drift(runs, detail_tries, graph, now, settings),
+        "retries": retry_outcomes(detail, detail_tries, now, settings),
+        "time_lost": time_lost(detail, detail_tries, paths, len(runs), limits, pools),
+    }
+
+
+def _text(value: Any) -> str | None:
+    return None if value is None else str(value)
+
+
+def _try_columns(model: Any) -> list[Any]:
+    """The columns read for each try, in ``Try``'s order; NULL where this Airflow
+    version doesn't have one (``scheduled_dttm`` is newer than some 3.x rows)."""
+    from sqlalchemy import null
+
+    names = (
+        "run_id",
+        "task_id",
+        "map_index",
+        "try_number",
+        "state",
+        "start_date",
+        "end_date",
+        "queued_dttm",
+        "scheduled_dttm",
+        "max_tries",
+        "pool",
+        "pool_slots",
+        "operator",
+    )
+    return [getattr(model, name, null()) for name in names]
+
+
+def _try(row: Sequence[Any], rescheduled: bool = False, first_poke: Any = None) -> Try:
+    run_id, task_id, map_index, number, state, start, end, queued, scheduled = row[:9]
+    max_tries, pool, slots, operator = row[9:13]
+    return Try(
+        run_id=run_id,
+        task_id=task_id,
+        try_number=int(number or 0),
+        state=_state(state),
+        start=start,
+        end=end,
+        queued=queued,
+        scheduled=scheduled,
+        map_index=-1 if map_index is None else int(map_index),
+        max_tries=None if max_tries is None else int(max_tries),
+        pool=pool,
+        pool_slots=int(slots or 1),
+        rescheduled=rescheduled,
+        first_poke=first_poke if rescheduled else None,
+        operator=operator,
+    )
+
+
+def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any] | None:
+    """Read a DAG's runs, tries and task graphs (read-only) and summarise them.
+
+    At most four queries, none per run or per task: the runs with their task counts;
+    the detail runs' tries from ``task_instance`` (with pool sizes and reschedules);
+    their earlier tries from ``task_instance_history`` where this Airflow has it (3.4
+    keeps them as archived ``task_instance`` rows, read by the query before); and the
+    serialized DAG of the latest version and of each version the detail runs used.
+    None when the DAG has no serialized version.
+    """
+    from airflow.models.dagrun import DagRun
+    from airflow.models.pool import Pool
+    from airflow.models.serialized_dag import SerializedDagModel
+    from airflow.models.taskinstance import TaskInstance
+    from airflow.utils.session import create_session
+    from sqlalchemy import func, null, or_, select
+
+    try:
+        from airflow.models.taskinstancehistory import TaskInstanceHistory
+    except ImportError:  # Airflow 3.4: earlier tries are archived task_instance rows
+        TaskInstanceHistory = None
+    try:
+        from airflow.models.taskreschedule import TaskReschedule
+    except ImportError:
+        TaskReschedule = None
+
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=WINDOW_DAYS)
+    ti = TaskInstance
+    current = [ti.dag_id == DagRun.dag_id, ti.run_id == DagRun.run_id, ti.state.in_(FINISHED)]
+    if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
+        current.append(ti.working_set.is_(True))
+    finished = select(func.count()).where(*current).correlate(DagRun).scalar_subquery()
+    retried = (
+        select(func.count()).where(*current, ti.try_number > 1).correlate(DagRun).scalar_subquery()
+    )
+    run_after = getattr(DagRun, "run_after", None) or DagRun.logical_date
+    version = getattr(DagRun, "created_dag_version_id", null())
+
+    with create_session() as session:
+        rows = session.execute(
+            select(
+                DagRun.run_id,
+                DagRun.state,
+                DagRun.start_date,
+                DagRun.end_date,
+                version,
+                DagRun.run_type,
+                DagRun.queued_at,
+                run_after,
+                finished,
+                retried,
+            )
+            .where(
+                DagRun.dag_id == dag_id,
+                DagRun.state.in_(FINISHED),
+                DagRun.end_date >= since,
+            )
+            .order_by(DagRun.end_date.desc())
+            .limit(MAX_RUNS)
+        ).all()
+        raw_versions = {_text(row[4]): row[4] for row in rows[:DETAIL_RUNS] if row[4] is not None}
+        runs = [
+            Run(
+                run_id=run_id,
+                state=_state(state) or "",
+                start=start,
+                end=end,
+                version=_text(ver),
+                run_type=_state(run_type),
+                queued=queued,
+                run_after=after,
+                tasks_finished=None if n is None else int(n),
+                tasks_retried=None if r is None else int(r),
+            )
+            for run_id, state, start, end, ver, run_type, queued, after, n, r in rows
+        ]
+        ids = [r.run_id for r in runs[:DETAIL_RUNS]]
+
+        tries: list[Try] = []
+        pools: dict[str, int] = {}
+        if ids:
+            extra: list[Any] = [Pool.slots]
+            if TaskReschedule is not None and hasattr(TaskReschedule, "ti_id"):
+                pokes = select(TaskReschedule.ti_id).where(TaskReschedule.ti_id == ti.id)
+                extra += [
+                    pokes.exists().correlate(ti),
+                    select(func.min(TaskReschedule.start_date))
+                    .where(TaskReschedule.ti_id == ti.id)
+                    .correlate(ti)
+                    .scalar_subquery(),
+                ]
+            for row in session.execute(
+                select(*_try_columns(ti), *extra)
+                .outerjoin(Pool, Pool.pool == ti.pool)
+                .where(ti.dag_id == dag_id, ti.run_id.in_(ids))
+                # 3.4 hides archived (earlier) tries from ORM queries unless asked.
+                .execution_options(include_all_attempts=True)
+            ).all():
+                slots = row[13]
+                if row[10] and slots is not None:
+                    pools[row[10]] = int(slots)
+                rescheduled = bool(row[14]) if len(row) > 14 else False
+                tries.append(_try(row, rescheduled, row[15] if len(row) > 15 else None))
+            if TaskInstanceHistory is not None:
+                tih = TaskInstanceHistory
+                tries += [
+                    _try(row)
+                    for row in session.execute(
+                        select(*_try_columns(tih)).where(tih.dag_id == dag_id, tih.run_id.in_(ids))
+                    ).all()
+                ]
+
+        sdm = SerializedDagModel
+        used = list(raw_versions.values())  # as stored (a UUID), not as text
+        newest = select(func.max(sdm.created_at)).where(sdm.dag_id == dag_id).scalar_subquery()
+        wanted = [sdm.created_at == newest]
+        if used:
+            wanted.append(sdm.dag_version_id.in_(used))
+        stored = session.scalars(
+            select(sdm).where(sdm.dag_id == dag_id, or_(*wanted)).order_by(sdm.created_at.desc())
+        ).all()
+        if not stored:
+            return None
+        latest = stored[0].data
+        latest_version = _text(stored[0].dag_version_id)
+        graphs = {_text(s.dag_version_id): task_graph(s.data) for s in stored[1:]}
+
+    return summarise_reliability(
+        runs,
+        tries,
+        task_graph(latest),
+        now,
+        graphs={v: g for v, g in graphs.items() if v is not None},
+        graph_version=latest_version,
+        limits=concurrency_limits(latest),
+        pools=pools,
+    )

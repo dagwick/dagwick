@@ -64,7 +64,9 @@ def _inputs() -> list[bytes]:
     return fixed
 
 
-@pytest.mark.parametrize("name", ["fuzz_settings", "fuzz_dag_source", "fuzz_fix", "fuzz_baseline"])
+@pytest.mark.parametrize(
+    "name", ["fuzz_settings", "fuzz_dag_source", "fuzz_fix", "fuzz_baseline", "fuzz_reliability"]
+)
 def test_fuzz_target_accepts_inputs(name):
     target = _target(name)
     for data in _inputs():

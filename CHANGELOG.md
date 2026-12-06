@@ -18,6 +18,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Run reliability data and endpoint** (#167). `GET /dagwick/api/reliability?dag_id=…`
+  returns the data the coming Run reliability panel (#165) is built on: the
+  finished runs of the last 30 days (at most 500) with their task counts, every
+  try of the last 60 runs (earlier tries included), and the task graph of each
+  DAG version they used. Same permissions as `/health` (DAG Runs and Task
+  Instances), read-only, at most four queries, and not part of the score.
+  `/health` is unchanged.
 - **The DAG tab shows where to look** (#102). Each check that needs work shows
   the line of the DAG file next to its message ("line 14"), the same place
   `dagwick check` reports. Score reports (the API and `dagwick check --json`)

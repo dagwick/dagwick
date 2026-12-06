@@ -30,6 +30,7 @@ NEEDS = {
     "score": ("CODE", "TASK_INSTANCE"),  # checks read the source; sensor checks read TIs
     "history": ("CODE", "VERSION"),  # scores each stored version from its source
     "health": ("RUN", "TASK_INSTANCE"),
+    "reliability": ("RUN", "TASK_INSTANCE"),  # same data as health, per try (#167)
     "fleet": ("CODE", "RUN", "TASK_INSTANCE"),  # scores and run health for every DAG
 }
 
@@ -386,6 +387,20 @@ def health(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str, 
         result = dag_health(dag_id) if found else None
     except Exception as exc:
         raise _server_error(f"failed to read run health for DAG {dag_id}", exc) from None
+    if result is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return result
+
+
+@app.get("/api/reliability", dependencies=_require_dag_read(*NEEDS["reliability"]))
+def reliability(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str, Any]:
+    from dagwick.reliability import fetch_reliability
+
+    try:
+        found = _dag_exists(dag_id)
+        result = fetch_reliability(dag_id) if found else None
+    except Exception as exc:
+        raise _server_error(f"failed to read run reliability for DAG {dag_id}", exc) from None
     if result is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
     return result
