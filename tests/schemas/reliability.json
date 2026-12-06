@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Dagwick Run reliability (GET /dagwick/api/reliability)",
-  "description": "The Run reliability response (#165). Every section has a reason: null when it was worked out, else why not. Sections a later issue fills in (#169, #171, #172) are only their reason so far. Durations are seconds; timestamps ISO 8601 UTC. Not every test document has every key, so the top level requires none; tests/test_reliability_data.py checks the full response has them all.",
+  "description": "The Run reliability response (#165). Every section has a reason: null when it was worked out, else why not. Sections a later issue fills in (#171, #172) are only their reason so far. Durations are seconds; timestamps ISO 8601 UTC. Not every test document has every key, so the top level requires none; tests/test_reliability_data.py checks the full response has them all.",
   "type": "object",
   "properties": {
     "window": { "$ref": "#/$defs/window" },
-    "level": { "$ref": "#/$defs/pending" },
+    "level": { "$ref": "#/$defs/level" },
     "summary": { "$ref": "#/$defs/summary" },
     "critical_path": { "$ref": "#/$defs/critical_path" },
     "drift": { "$ref": "#/$defs/pending" },
@@ -79,12 +79,73 @@
         "retry_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
         "last_run": { "$ref": "#/$defs/last_run" },
         "last_failure": { "$ref": "#/$defs/last_run" },
+        "last_success": { "$ref": "#/$defs/last_run" },
+        "quiet_days": { "description": "The days \"failed_recently\" looks back (the level's quiet_days).", "type": "integer", "minimum": 1 },
+        "failed_recently": { "description": "Failed runs in the last quiet_days days.", "type": "integer", "minimum": 0 },
+        "freshness": {
+          "description": "Is the data fresh (#149)? null when the schedule could not be read.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "scheduled": { "type": "boolean" },
+                "no_schedule_reason": {
+                  "description": "Why there is no schedule to measure against: manual, once, continuous, assets or unsupported. Such a DAG is never stale.",
+                  "type": ["string", "null"]
+                },
+                "expected_interval_seconds": { "$ref": "#/$defs/maybe_seconds" },
+                "stale": { "description": "The last success is older than two schedule intervals.", "type": "boolean" }
+              },
+              "required": ["scheduled", "no_schedule_reason", "expected_interval_seconds", "stale"],
+              "additionalProperties": false
+            }
+          ]
+        },
         "reason": { "$ref": "#/$defs/reason" }
       },
       "required": [
         "runs", "succeeded", "failed", "success_rate", "tasks_finished", "tasks_retried",
-        "retry_rate", "last_run", "last_failure", "reason"
+        "retry_rate", "last_run", "last_failure", "last_success", "quiet_days",
+        "failed_recently", "freshness", "reason"
       ]
+    },
+    "level": {
+      "description": "Can I rely on this DAG (#169)? Never part of the score. The first rule that matches wins: not enough runs, unreliable, reliable, at risk.",
+      "type": "object",
+      "properties": {
+        "level": { "enum": ["not_enough_runs", "unreliable", "at_risk", "reliable"] },
+        "label": { "enum": ["Not enough runs", "Unreliable", "At risk", "Reliable"] },
+        "reasons": {
+          "description": "Why: every rule that matched (for Reliable, the rules it passed).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": { "enum": ["not_enough_runs", "last_run_failed", "low_success_rate", "stale", "success_rate", "retry_rate", "recent_failure"] },
+              "text": { "type": "string", "minLength": 1 }
+            },
+            "required": ["code", "text"],
+            "additionalProperties": false
+          }
+        },
+        "thresholds": {
+          "description": "The [dagwick] reliability settings in effect.",
+          "type": "object",
+          "properties": {
+            "reliable_success": { "type": "number", "minimum": 0, "maximum": 100 },
+            "unreliable_success": { "type": "number", "minimum": 0, "maximum": 100 },
+            "reliable_retry_rate": { "type": "number", "minimum": 0, "maximum": 100 },
+            "quiet_days": { "type": "integer", "minimum": 1 },
+            "min_runs": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["reliable_success", "unreliable_success", "reliable_retry_rate", "quiet_days", "min_runs"],
+          "additionalProperties": false
+        },
+        "reason": { "enum": [null, "not_enough_runs"] }
+      },
+      "required": ["level", "label", "reasons", "thresholds", "reason"],
+      "additionalProperties": false
     },
     "span": {
       "description": "[start, end], seconds after the run's start.",
