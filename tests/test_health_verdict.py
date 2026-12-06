@@ -211,6 +211,7 @@ def test_run_strip_is_oldest_first_and_capped():
         "state": "failed",
         "end": runs[0]["end"].isoformat(),
         "failed_task": "extract_api",
+        "flaky": False,
     }
 
 
@@ -245,7 +246,7 @@ class _Result:
 
 
 class _Session:
-    """Answers dag_health's queries in order: runs, task counts, failed tasks."""
+    """Answers dag_health's queries in order: runs, task counts, failed tasks, retried tasks."""
 
     def __init__(self, *answers):
         self.answers = list(answers)
@@ -266,9 +267,9 @@ def test_dag_health_finds_the_first_failed_task_of_each_failed_run(monkeypatch):
         return (NOW - timedelta(hours=hours)).replace(tzinfo=None)  # SQLite gives naive times
 
     runs = [
-        ("r3", "failed", at(3), at(2)),
-        ("r2", "failed", at(27), at(26)),
-        ("r1", "success", at(51), at(50)),
+        ("r3", "failed", at(3), at(2), "v1"),
+        ("r2", "failed", at(27), at(26), "v1"),
+        ("r1", "success", at(51), at(50), "v1"),
     ]
     tasks = [  # (run_id, task_id, map_index, try_number, end_date), as #148 reads them
         ("r3", "notify", -1, 1, at(2.1)),  # failed after load_orders: a consequence
@@ -276,7 +277,7 @@ def test_dag_health_finds_the_first_failed_task_of_each_failed_run(monkeypatch):
         ("r2", "extract_api", -1, 1, at(26.5)),
         ("r2", "load_orders", -1, 1, None),
     ]
-    session = _Session(runs, [(9, 1)], tasks)
+    session = _Session(runs, [(9, 1)], tasks, [])
 
     @contextmanager
     def create_session():
