@@ -106,7 +106,7 @@ says whether one can and when it is fine. See
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.3.0
+  rev: v0.4.0
   hooks:
     - id: dagwick-fix   # apply safe fixes; the commit stops so you can review them
     - id: dagwick       # grade the changed DAG files
@@ -114,7 +114,7 @@ says whether one can and when it is fine. See
 ```
 
 The hooks use `language: system`, so run pre-commit from an environment where
-Airflow and Dagwick are installed. `dagwick-fix` needs Dagwick newer than 0.3.0.
+Airflow and Dagwick are installed. `dagwick-fix` needs Dagwick 0.4.0 or newer.
 In a repository with a [baseline](#adopt-it-in-an-existing-repository), give
 the `dagwick` hook `args: [--baseline, dagwick-baseline.json]` instead.
 
@@ -248,7 +248,7 @@ hook the baseline instead of a grade:
 ```
 
 pre-commit passes only the changed files, so only their DAGs are compared.
-`--baseline` needs Dagwick newer than 0.3.0.
+`--baseline` needs Dagwick 0.4.0 or newer.
 
 Then work through the baseline:
 

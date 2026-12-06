@@ -4,7 +4,15 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-06
+
+> **Check your roles before upgrading.** Dagwick now asks for the same DAG
+> permissions as Airflow itself: the Dagwick tab needs DAG Code and Task
+> Instances, score history also needs DAG Versions, run health also needs DAG
+> Runs, and the fleet page needs DAG Code, DAG Runs and Task Instances. Under the FAB
+> auth manager, a custom role with only plain DAG read no longer sees
+> Dagwick's tab or fleet page until those permissions are added. The default
+> SimpleAuthManager is not affected. Details under *Changed* below.
 
 ### Removed
 
@@ -230,7 +238,7 @@ All notable changes to this project are documented here. The format follows
   tabs.
 - **Dagwick presents itself as a DAG linter.** The README and the PyPI
   summary now lead with linting and fixing DAG files; the Airflow UI is the
-  other half. The pre-commit example uses `rev: v0.3.0`.
+  other half. The pre-commit example uses `rev: v0.4.0`.
 - **Email alerts count.** "Someone hears about failures" (`failure_alerts`)
   now also passes for tasks with an `email` and `email_on_failure`, and
   "Retries are visible" (`retry_alerts`) for an `email` with `email_on_retry`.
