@@ -37,6 +37,7 @@ flowchart LR
 | Checks | `src/dagwick/checks/` | One module per category: reliability, observability, ownership, scheduling, structure, performance, security. Check packs add more through the `dagwick.checks` entry point. |
 | Acknowledgements | `src/dagwick/acknowledge.py` | Reads `# dagwick: ack` comments from DAG source with `tokenize`, never by executing it. |
 | History and health | `src/dagwick/history.py`, `health.py` | Score past DAG versions, and summarise recent runs and task retries, with read-only SQLAlchemy queries. |
+| Run reliability | `src/dagwick/reliability.py`, `ui/src/reliability/` | Pure functions for the coming Run reliability panel (#165), over plain records of runs, task tries and the task graph: the critical path of a typical run, and the time runs lose to waiting and retries on it. The UI draws the critical path from that section of the response. Not wired to an endpoint or the DAG tab yet. |
 | Settings | `src/dagwick/settings.py` | Optional, non-secret `[dagwick]` settings: `seasonal_moods`, `disabled_checks`, `weights`, `grades`. |
 | Themes | `src/dagwick/themes.py`, `snow.py`, `halloween.py` | Seasonal themes for the whole Airflow UI, added to Airflow's `/ui/config` reply by a middleware. |
 | UI | `ui/src/` → `src/dagwick/static/dagwick.js` | React and TypeScript, built with Vite into one bundle that uses the React Airflow already provides. |

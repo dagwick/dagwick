@@ -48,6 +48,11 @@ describe("text contrast (WCAG AA, #59)", () => {
     expect(STYLES.match(/\.dagwick-count \{[^}]*\}/)![0]).toContain("color: var(--dagwick-text)");
   });
 
+  it("keeps the critical path's grey bars visible: 3:1 for graphics (#170)", () => {
+    for (const bg of ["bg", "surface"]) expect(contrast(token("neutral"), token(bg)), bg).toBeGreaterThanOrEqual(3);
+    expect(STYLES).toContain(".dagwick-cp-bar, .dagwick-cp-gap { fill: var(--dagwick-neutral); }");
+  });
+
   it("keeps the run health verdict readable on its tinted background (#151)", () => {
     for (const tone of ["pass", "warn", "fail"]) {
       expect(contrast(token(tone), token(`${tone}-bg`)), tone).toBeGreaterThanOrEqual(AA);

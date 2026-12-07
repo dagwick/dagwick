@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dagwick Run reliability (GET /dagwick/api/reliability)",
+  "description": "The Run reliability response (#165). #167 adds the endpoint, the window block and the other sections; this file has the sections written so far. Durations are seconds.",
+  "type": "object",
+  "properties": {
+    "critical_path": { "$ref": "#/$defs/critical_path" },
+    "time_lost": { "$ref": "#/$defs/time_lost" }
+  },
+  "$defs": {
+    "span": {
+      "description": "[start, end], seconds after the run's start.",
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "critical_path": {
+      "description": "The critical path of a typical run (#170). Times are seconds after the run's start.",
+      "type": "object",
+      "properties": {
+        "run_id": { "type": ["string", "null"] },
+        "start": { "type": ["string", "null"], "format": "date-time" },
+        "duration_seconds": { "$ref": "#/$defs/maybe_seconds" },
+        "version": { "type": ["string", "null"] },
+        "fallback": {
+          "description": "No run succeeded in the last 7 days, so the run comes from the whole window.",
+          "type": "boolean"
+        },
+        "runs": { "description": "Successful runs the share of runs on the path is based on.", "type": "integer", "minimum": 0 },
+        "path": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "group": { "type": ["string", "null"] },
+              "start": { "type": "number" },
+              "end": { "type": "number" },
+              "waiting": { "$ref": "#/$defs/maybe_seconds" },
+              "failed": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+              "between_tries": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+              "gaps": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+              "tries": { "type": "integer", "minimum": 1 },
+              "mapped": { "type": ["integer", "null"], "minimum": 1 },
+              "map_index": { "type": "integer" },
+              "try_number": { "type": "integer" },
+              "state": { "type": ["string", "null"] },
+              "on_path": { "type": "boolean" },
+              "critical": { "type": "boolean" },
+              "on_path_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+              "slack": { "$ref": "#/$defs/maybe_seconds" },
+              "setup": { "type": "boolean" },
+              "teardown": { "type": "boolean" }
+            },
+            "required": [
+              "task_id", "group", "start", "end", "waiting", "failed", "between_tries", "gaps", "tries", "mapped",
+              "map_index", "try_number", "state", "on_path", "critical", "on_path_pct", "slack",
+              "setup", "teardown"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "takeaway": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "enum": ["longest_on_path", "longest_off_path", "longest_sometimes_on_path"] },
+                "task_id": { "type": "string", "minLength": 1 },
+                "share_pct": { "type": "integer", "minimum": 0 },
+                "text": { "type": "string", "minLength": 1 }
+              },
+              "required": ["kind", "task_id", "share_pct", "text"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": { "enum": [null, "no_successful_runs"] }
+      },
+      "required": [
+        "run_id", "start", "duration_seconds", "version", "fallback", "runs", "path", "tasks",
+        "takeaway", "reason"
+      ],
+      "additionalProperties": false
+    },
+    "seconds": { "type": "number", "minimum": 0 },
+    "maybe_seconds": { "type": ["number", "null"], "minimum": 0 },
+    "parts": {
+      "description": "Time lost split by cause. queue and scheduling are null when reason is no_queue_times.",
+      "type": "object",
+      "properties": {
+        "retries": { "$ref": "#/$defs/seconds" },
+        "queue": { "$ref": "#/$defs/maybe_seconds" },
+        "scheduling": { "$ref": "#/$defs/maybe_seconds" }
+      },
+      "required": ["retries", "queue", "scheduling"],
+      "additionalProperties": false
+    },
+    "cause": {
+      "description": "Why tasks waited: the cause behind the most waiting.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "pool" },
+            "pool": { "type": "string", "minLength": 1 },
+            "slots": { "type": ["integer", "null"], "minimum": 0 },
+            "text": { "type": "string", "minLength": 1 },
+            "share_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["kind", "pool", "slots", "text", "share_pct"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "limit" },
+            "limit": {
+              "enum": ["max_active_tasks", "max_active_tis_per_dag", "max_active_tis_per_dagrun"]
+            },
+            "value": { "type": "integer", "minimum": 1 },
+            "text": { "type": "string", "minLength": 1 },
+            "share_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["kind", "limit", "value", "text", "share_pct"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "worker" },
+            "text": { "type": "string", "minLength": 1 },
+            "share_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["kind", "text", "share_pct"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "time_lost": {
+      "description": "Time lost to retries and waiting on the critical path (#168).",
+      "type": "object",
+      "properties": {
+        "seconds": { "$ref": "#/$defs/maybe_seconds" },
+        "estimated": { "type": "boolean" },
+        "runs": { "type": "integer", "minimum": 0 },
+        "window_runs": { "type": "integer", "minimum": 0 },
+        "share_pct": { "$ref": "#/$defs/maybe_seconds" },
+        "breakdown": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/parts" }]
+        },
+        "top_tasks": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "seconds": { "$ref": "#/$defs/seconds" },
+              "retries": { "$ref": "#/$defs/seconds" },
+              "queue": { "$ref": "#/$defs/maybe_seconds" },
+              "scheduling": { "$ref": "#/$defs/maybe_seconds" },
+              "runs": { "type": "integer", "minimum": 0 },
+              "cause": { "$ref": "#/$defs/cause" }
+            },
+            "required": ["task_id", "seconds", "retries", "queue", "scheduling", "runs", "cause"],
+            "additionalProperties": false
+          }
+        },
+        "cause": { "$ref": "#/$defs/cause" },
+        "waits_longer_than_runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "median_wait_seconds": { "$ref": "#/$defs/seconds" },
+              "median_run_seconds": { "$ref": "#/$defs/seconds" },
+              "tries": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["task_id", "median_wait_seconds", "median_run_seconds", "tries"],
+            "additionalProperties": false
+          }
+        },
+        "rescheduled_sensors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "runs": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["task_id", "runs"],
+            "additionalProperties": false
+          }
+        },
+        "left_out": {
+          "description": "Tries on the critical path whose waiting is unknown: they deferred, or have no queue time.",
+          "type": "object",
+          "properties": {
+            "deferred": { "type": "integer", "minimum": 0 },
+            "no_queue_time": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["deferred", "no_queue_time"],
+          "additionalProperties": false
+        },
+        "reason": {
+          "enum": [null, "no_runs", "no_critical_path", "no_queue_times"]
+        }
+      },
+      "required": [
+        "seconds",
+        "estimated",
+        "runs",
+        "window_runs",
+        "share_pct",
+        "breakdown",
+        "top_tasks",
+        "cause",
+        "waits_longer_than_runs",
+        "rescheduled_sensors",
+        "left_out",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
