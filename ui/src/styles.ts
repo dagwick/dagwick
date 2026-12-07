@@ -143,6 +143,8 @@ html.dark .dagwick {
 .dagwick-failing-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .dagwick-failing-list code { font-weight: 600; overflow-wrap: anywhere; }
 .dagwick-failing-list a { text-decoration: underline; text-underline-offset: 2px; }
+.dagwick-flaky-title { margin: 0 0 6px; color: var(--dagwick-warn); font-weight: 600; }
+.dagwick-flaky-runs { margin: 6px 0 0; }
 .dagwick-health-low { color: var(--dagwick-fail); }
 .dagwick-verdict { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.45; color: var(--dagwick-text); background: var(--dagwick-surface); border-left: 4px solid var(--dagwick-border); }
 .dagwick-verdict strong { font-weight: 700; }
@@ -253,6 +255,7 @@ html.dark .dagwick {
 .dagwick-run { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--dagwick-border); }
 .dagwick-run--success { background: var(--dagwick-pass); }
 .dagwick-run--failed { height: 16px; background: var(--dagwick-fail); }
+.dagwick-run--flaky { background: repeating-linear-gradient(45deg, var(--dagwick-fail) 0 2px, var(--dagwick-warn) 2px 4px); }
 .dagwick-run:hover { opacity: .75; }
 .dagwick-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
 .dagwick-strip-ends { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-top: 4px; }

@@ -70,6 +70,12 @@ export interface RunHealth {
   failing_tasks_total?: number;
   /** Set while the latest runs are failing: how many in a row and since when. */
   failing_streak?: FailingStreak | null;
+  /** Tasks that only succeeded after a retry, most retried runs first (top 3). */
+  flaky_tasks?: FlakyTask[];
+  /** How many distinct tasks needed a retry to succeed in the window. */
+  flaky_tasks_total?: number;
+  /** Failed runs whose next run succeeded with the same DAG version. */
+  flaky_runs?: number;
   /** Missing on older servers; null when it could not be read. */
   freshness?: Freshness | null;
 }
@@ -89,6 +95,8 @@ export interface StripRun {
   state: string;
   end: string | null;
   failed_task: string | null;
+  /** Failed, then the next run succeeded with the same code (missing on older servers). */
+  flaky?: boolean;
 }
 
 /** A task that ended ``failed`` (not ``upstream_failed``) in failed runs of the window. */
@@ -105,6 +113,20 @@ export interface FailingTask {
   /** Map index of the latest failed try, or null for an unmapped task. */
   last_map_index: number | null;
   last_try_number: number | null;
+}
+
+/** A task that ended ``success`` only on a try after the first, in the window's runs. */
+export interface FlakyTask {
+  task_id: string;
+  /** Runs this task needed a retry in (a mapped task counts once per run). */
+  retried_runs: number;
+  /** ``retried_runs`` as a share of all finished runs, 0–100. */
+  share_pct: number;
+  last_retried: string | null;
+  last_run_id: string;
+  last_map_index: number | null;
+  /** The try that failed before the success, for the log link. */
+  failed_try_number: number | null;
 }
 
 export interface FailingStreak {
