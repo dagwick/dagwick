@@ -191,9 +191,9 @@ pre-commit:
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.3.0
+  rev: v0.4.0
   hooks:
-    - id: dagwick-fix   # needs Dagwick newer than 0.3.0
+    - id: dagwick-fix
     - id: dagwick
       args: [--min-grade, C]   # default: D
 ```
