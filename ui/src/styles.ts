@@ -193,7 +193,61 @@ html.dark .dagwick {
 .dagwick-cp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11px; color: var(--dagwick-muted); }
 .dagwick-cp-legend li { display: flex; align-items: center; gap: 5px; }
 .dagwick-swatch { flex: none; }
+.dagwick-ro-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dagwick-ro-head .dagwick-muted { font-size: 12px; }
+.dagwick-ro-empty { margin: 6px 0 0; font-size: 13px; color: var(--dagwick-pass); }
+.dagwick-ro-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+.dagwick-ro-table th { padding: 4px 8px; text-align: left; font-size: 11px; font-weight: 500; color: var(--dagwick-muted); border-bottom: 1px solid var(--dagwick-border); }
+.dagwick-ro-table td { padding: 5px 8px; vertical-align: middle; border-bottom: 1px solid var(--dagwick-border); }
+.dagwick-ro-task a { color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-decoration: none; }
+.dagwick-ro-task a:hover, .dagwick-ro-task a:focus-visible { text-decoration: underline; color: var(--dagwick-accent-text); }
+.dagwick-ro-marks { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dagwick-ro-more-marks { font-size: 11px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }
+.dagwick-ro-mark--recovered { fill: var(--dagwick-warn); }
+.dagwick-ro-mark--exhausted { fill: var(--dagwick-fail); }
+.dagwick-ro-tag { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1.5; padding: 0 7px; border-radius: 999px; }
+.dagwick-ro-tag--failing { color: var(--dagwick-fail); background: var(--dagwick-fail-bg); }
+.dagwick-ro-tag--flaky { color: var(--dagwick-warn); background: var(--dagwick-warn-bg); }
+.dagwick-ro-tag--occasional { color: var(--dagwick-muted); background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-ro-outcome--recovered { color: var(--dagwick-pass); }
+.dagwick-ro-outcome--exhausted { color: var(--dagwick-fail); }
+.dagwick-ro-overhead { color: var(--dagwick-muted); white-space: nowrap; }
+.dagwick-ro-overhead strong { color: var(--dagwick-text); font-variant-numeric: tabular-nums; }
+.dagwick-ro-more { margin-top: 6px; padding: 2px 8px; font: inherit; font-size: 12px; color: var(--dagwick-accent-text); background: none; border: 1px solid var(--dagwick-border); border-radius: 6px; cursor: pointer; }
+.dagwick-ro-more:hover, .dagwick-ro-more:focus-visible { background: var(--dagwick-surface); }
+.dagwick-ro-more:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-ro-footer { margin: 8px 0 0; font-size: 12px; color: var(--dagwick-muted); }
 @media (prefers-reduced-motion: reduce) { .dagwick-cp-caret { transition: none; } }
+/* Run reliability: summary strip (#169). Cells wrap to a second row at narrow widths; the
+   meter's lit step and the level text share one status colour, the others are dimmed. */
+.dagwick-rl { margin: 16px 0; }
+.dagwick-rl-strip { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
+.dagwick-rl-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dagwick-rl-level { flex: 1 0 150px; }
+.dagwick-rl-last { margin-left: auto; padding-left: 24px; border-left: 1px solid var(--dagwick-border); }
+.dagwick-rl-label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dagwick-muted); }
+.dagwick-rl-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dagwick-rl-extra { font-size: 12px; font-weight: 400; }
+.dagwick-rl-level-text { display: block; font-size: 22px; font-weight: 700; line-height: 1.2; }
+.dagwick-rl--pass { color: var(--dagwick-pass); }
+.dagwick-rl--warn { color: var(--dagwick-warn); }
+.dagwick-rl--fail { color: var(--dagwick-fail); }
+.dagwick-rl--muted { color: var(--dagwick-muted); }
+.dagwick-rl-meter { display: flex; gap: 3px; margin-top: 5px; width: 132px; max-width: 100%; }
+.dagwick-rl-step { flex: 1; height: 6px; border-radius: 99px; background: var(--dagwick-border); }
+.dagwick-rl-step--on.dagwick-rl-step--pass { background: var(--dagwick-pass); }
+.dagwick-rl-step--on.dagwick-rl-step--warn { background: var(--dagwick-warn); }
+.dagwick-rl-step--on.dagwick-rl-step--fail { background: var(--dagwick-fail); }
+.dagwick-rl-has-tip { position: relative; display: inline-block; border-radius: 6px; cursor: help; }
+.dagwick-rl-has-tip:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
+.dagwick-rl-tip { display: none; position: absolute; z-index: 3; top: calc(100% + 4px); left: 0; width: max-content; max-width: min(300px, 80vw); padding: 6px 9px; border-radius: 8px; border: 1px solid var(--dagwick-border); background: var(--dagwick-bg); box-shadow: 0 6px 18px var(--dagwick-shadow); font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--dagwick-text); white-space: normal; text-transform: none; letter-spacing: normal; }
+.dagwick-rl-tip > * { display: block; }
+.dagwick-rl-has-tip:hover > .dagwick-rl-tip, .dagwick-rl-has-tip:focus-within > .dagwick-rl-tip { display: block; }
+.dagwick-rl-run { display: inline-flex; align-items: baseline; gap: 5px; color: inherit; text-decoration: none; }
+.dagwick-rl-run:hover { text-decoration: underline; }
+.dagwick-rl-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; border-radius: 4px; }
+.dagwick-rl-state { font-weight: 700; }
+@media (max-width: 640px) { .dagwick-rl-last { margin-left: 0; padding-left: 0; border-left: 0; } }
 .dagwick-strip-wrap { margin: 10px 0 0; }
 /* One square per run, oldest first. Failed runs are also taller, so the state is not colour alone. */
 .dagwick-strip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px; list-style: none; margin: 0; padding: 0; }

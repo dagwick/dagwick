@@ -72,7 +72,7 @@ export function chartRows(tasks: Task[], max = MAX_ROWS): ChartRow[] {
 }
 
 /** Airflow 3's page for a task instance. */
-export function taskInstancePath(dagId: string, runId: string, task: Task): string {
+export function taskInstancePath(dagId: string, runId: string, task: Pick<Task, "task_id" | "map_index">): string {
   const e = encodeURIComponent;
   const path = `/dags/${e(dagId)}/runs/${e(runId)}/tasks/${e(task.task_id)}`;
   return task.map_index >= 0 ? `${path}/mapped/${task.map_index}` : path;

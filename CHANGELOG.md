@@ -26,6 +26,34 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Run reliability data and endpoint** (#167). `GET /dagwick/api/reliability?dag_id=…`
+  returns the data the coming Run reliability panel (#165) is built on: the
+  finished runs of the last 30 days (at most 500) with their task counts, every
+  try of the last 60 runs (earlier tries included), and the task graph of each
+  DAG version they used. Same permissions as `/health` (DAG Runs and Task
+  Instances), read-only, at most four queries, and not part of the score.
+  `/health` is unchanged.
+- **Reliability level and the summary strip** (#169). The reliability response's
+  `level` says whether a DAG can be relied on: Reliable, At risk, Unreliable, or
+  Not enough runs (fewer than 5 finished runs), with machine-readable reasons
+  ("1 failed run in the last 7 days"). The last run failing, a success rate
+  below 90 % or stale data (last success older than two schedule intervals;
+  never for DAGs without a schedule) make it Unreliable; 98 %+ success, under
+  2 % retried tasks and no failure in 7 days make it Reliable. Thresholds are
+  set with `[dagwick] reliability = reliable_success:98, unreliable_success:90,
+  reliable_retry_rate:2, quiet_days:7, min_runs:5` (or
+  `AIRFLOW__DAGWICK__RELIABILITY`); invalid values are logged and ignored. A new
+  summary strip component shows the level as a three-step meter with the
+  reasons in its tooltip, plus success rate, retry rate, time since the last
+  failure, time lost to retries and queue (#168) and the last run. Never part
+  of the score.
+- **Retry outcomes** (#172, supersedes #150). The reliability response's
+  `retries` section lists, per task that retried, whether its retries recovered
+  it or ran out, tagged **Failing**, **Flaky** or **Occasional**, with the run
+  time the retries added and a link to the newest retried try's log. It also
+  counts failed runs that recovered on the next run without a code change.
+  Manual clears are not counted as retries; how they are told apart, and when
+  they can't be, is in [docs/retry-outcomes.md](docs/retry-outcomes.md).
 - **The DAG tab shows where to look** (#102). Each check that needs work shows
   the line of the DAG file next to its message ("line 14"), the same place
   `dagwick check` reports. Score reports (the API and `dagwick check --json`)

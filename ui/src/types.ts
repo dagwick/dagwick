@@ -193,6 +193,85 @@ export interface PluginProps {
   dagId?: string;
 }
 
+/** A finished run named in the Run reliability summary. */
+export interface ReliabilityRunRef {
+  run_id: string;
+  state: string | null;
+  end: string | null;
+}
+
+/** Is the data fresh (#149)? A DAG without a schedule is never stale. */
+export interface ReliabilityFreshness {
+  scheduled: boolean;
+  /** manual, once, continuous, assets or unsupported; null when scheduled. */
+  no_schedule_reason: string | null;
+  expected_interval_seconds: number | null;
+  stale: boolean;
+}
+
+/** The "summary" section of the Run reliability response (#167, #169). */
+export interface ReliabilitySummary {
+  runs: number;
+  succeeded: number;
+  failed: number;
+  success_rate: number | null;
+  tasks_finished: number;
+  tasks_retried: number;
+  retry_rate: number | null;
+  last_run: ReliabilityRunRef | null;
+  last_failure: ReliabilityRunRef | null;
+  last_success: ReliabilityRunRef | null;
+  quiet_days: number;
+  failed_recently: number;
+  /** null when the schedule could not be read. */
+  freshness: ReliabilityFreshness | null;
+  reason: "no_runs" | null;
+}
+
+export type ReliabilityLevelName = "not_enough_runs" | "unreliable" | "at_risk" | "reliable";
+
+/** The "level" section (#169): can I rely on this DAG? Never part of the score. */
+export interface ReliabilityLevel {
+  level: ReliabilityLevelName;
+  label: string;
+  /** Why: every rule that matched (for Reliable, the rules it passed). */
+  reasons: { code: string; text: string }[];
+  thresholds: {
+    reliable_success: number;
+    unreliable_success: number;
+    reliable_retry_rate: number;
+    quiet_days: number;
+    min_runs: number;
+  };
+  reason: "not_enough_runs" | null;
+}
+
+/** The "window" section: what the response is based on (#167). */
+export interface ReliabilityWindow {
+  days: number;
+  runs: number;
+  detail_runs: number;
+  truncated: boolean;
+  generated_at: string;
+}
+
+/** Retries, queue and scheduling, in seconds; queue and scheduling are null without queue times. */
+export interface TimeLostParts {
+  retries: number;
+  queue: number | null;
+  scheduling: number | null;
+}
+
+/** The parts of the "time_lost" section (#168) the summary strip reads. */
+export interface TimeLost {
+  seconds: number | null;
+  estimated: boolean;
+  share_pct: number | null;
+  breakdown: TimeLostParts | null;
+  top_tasks: ({ task_id: string; seconds: number } & TimeLostParts)[];
+  reason: "no_runs" | "no_critical_path" | "no_queue_times" | null;
+}
+
 /** One task of the run shown on the critical path chart (#170). Times are seconds after the run's start. */
 export interface CriticalPathTask {
   task_id: string;
@@ -247,4 +326,40 @@ export interface CriticalPath {
   tasks: CriticalPathTask[];
   takeaway: CriticalPathTakeaway | null;
   reason: "no_successful_runs" | null;
+}
+
+/** One retried task instance (#172), oldest first. */
+export interface RetryMark {
+  outcome: "recovered" | "exhausted";
+  run_id: string;
+  map_index: number;
+}
+
+/** A task that retried in the detail runs (#172). */
+export interface RetryTask {
+  task_id: string;
+  pattern: "failing" | "flaky" | "occasional";
+  /** Task instances that retried (mapped: per map index). */
+  retried: number;
+  recovered: number;
+  exhausted: number;
+  /** Runs it retried in, and runs it ran in. */
+  retried_runs: number;
+  runs: number;
+  /** Map indexes that retried; null when it isn't mapped. */
+  mapped: number | null;
+  overhead_seconds: number;
+  /** At most the newest 20; `retried` minus their count is the "+N". */
+  marks: RetryMark[];
+  /** The newest retried instance's final try, for its log. */
+  latest: { run_id: string; map_index: number; try_number: number };
+}
+
+/** The "retries" section of the Run reliability response (#172). */
+export interface RetryOutcomes {
+  /** Failing first, then by retry overhead. Empty: no task needed a retry. */
+  tasks: RetryTask[];
+  /** Failed runs followed by a success of the same DAG version; null when versions aren't recorded. */
+  flaky_runs: { recovered: number; failed: number } | null;
+  reason: "no_runs" | null;
 }
