@@ -1476,6 +1476,7 @@ def summarise_reliability(
     limits: Limits | None = None,
     pools: Mapping[str, int] | None = None,
     freshness: Mapping[str, Any] | None = None,
+    paused: bool | None = None,
 ) -> dict[str, Any]:
     """The ``/dagwick/api/reliability`` response from plain records: no database.
 
@@ -1484,7 +1485,8 @@ def summarise_reliability(
     DAG version ``graph_version``; ``graphs`` the graphs of the versions runs used.
     ``limits`` and ``pools`` only feed the time-lost hints. ``settings`` holds section
     thresholds (``dagwick.settings.reliability`` for the level) and ``freshness`` is
-    ``schedule_freshness`` (None: unknown, never stale). Durations are seconds,
+    ``schedule_freshness`` (None: unknown, never stale). ``paused`` is whether the DAG
+    is paused now (None: unknown), for the panel's note. Durations are seconds,
     timestamps ISO 8601 UTC.
     """
     settings = settings or {}
@@ -1503,6 +1505,7 @@ def summarise_reliability(
             "generated_at": _iso(now),
             "graph_version": graph_version,
             "graph_versions": _versions(detail, graph_version, graphs),
+            "paused": paused,
         },
         "level": reliability_level(runs, detail_tries, now, settings, freshness),
         "summary": summary(runs, now, freshness, settings),
@@ -1569,9 +1572,10 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
     the detail runs' tries from ``task_instance`` (with pool sizes and reschedules);
     their earlier tries from ``task_instance_history`` where this Airflow has it (3.4
     keeps them as archived ``task_instance`` rows, read by the query before); and the
-    serialized DAG of the latest version and of each version the detail runs used.
-    None when the DAG has no serialized version.
+    serialized DAG of the latest version and of each version the detail runs used,
+    with whether the DAG is paused. None when the DAG has no serialized version.
     """
+    from airflow.models.dag import DagModel
     from airflow.models.dagrun import DagRun
     from airflow.models.pool import Pool
     from airflow.models.serialized_dag import SerializedDagModel
@@ -1681,11 +1685,16 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
         wanted = [sdm.created_at == newest]
         if used:
             wanted.append(sdm.dag_version_id.in_(used))
-        stored = session.scalars(
-            select(sdm).where(sdm.dag_id == dag_id, or_(*wanted)).order_by(sdm.created_at.desc())
+        found = session.execute(
+            select(sdm, DagModel.is_paused)
+            .outerjoin(DagModel, DagModel.dag_id == sdm.dag_id)
+            .where(sdm.dag_id == dag_id, or_(*wanted))
+            .order_by(sdm.created_at.desc())
         ).all()
-        if not stored:
+        if not found:
             return None
+        stored = [row[0] for row in found]
+        paused = None if found[0][1] is None else bool(found[0][1])
         latest = stored[0].data
         latest_version = _text(stored[0].dag_version_id)
         graphs = {_text(s.dag_version_id): task_graph(s.data) for s in stored[1:]}
@@ -1708,4 +1717,5 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
         limits=concurrency_limits(latest),
         pools=pools,
         freshness=fresh,
+        paused=paused,
     )

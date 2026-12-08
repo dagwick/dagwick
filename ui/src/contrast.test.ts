@@ -53,11 +53,20 @@ describe("text contrast (WCAG AA, #59)", () => {
     expect(STYLES).toContain(".dagwick-cp-bar, .dagwick-cp-gap { fill: var(--dagwick-neutral); }");
   });
 
-  it("keeps the run health verdict readable on its tinted background (#151)", () => {
+  it("keeps status text readable on its tinted background (#173)", () => {
     for (const tone of ["pass", "warn", "fail"]) {
       expect(contrast(token(tone), token(`${tone}-bg`)), tone).toBeGreaterThanOrEqual(AA);
       expect(contrast(token("text"), token(`${tone}-bg`)), tone).toBeGreaterThanOrEqual(AA);
-      expect(STYLES).toContain(`.dagwick-verdict--${tone} strong { color: var(--dagwick-${tone}); }`);
+    }
+    expect(STYLES).toContain(".dagwick-ro-tag--flaky { color: var(--dagwick-warn); background: var(--dagwick-warn-bg); }");
+    expect(STYLES).toContain(".dagwick-ro-tag--failing { color: var(--dagwick-fail); background: var(--dagwick-fail-bg); }");
+  });
+
+  it("keeps the Run reliability panel's muted text readable on its cards and notes (#173)", () => {
+    for (const bg of ["bg", "surface"]) expect(contrast(token("muted"), token(bg)), bg).toBeGreaterThanOrEqual(AA);
+    for (const cls of ["rv-sub", "rv-line", "rv-paused"]) {
+      const rule = STYLES.match(new RegExp(`\\.dagwick-${cls} \\{[^}]*\\}`))![0];
+      expect(rule, cls).toContain("color: var(--dagwick-muted)");
     }
   });
 });

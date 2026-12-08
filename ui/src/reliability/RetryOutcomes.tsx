@@ -3,7 +3,7 @@ import { useState } from "react";
 import { AirflowLink } from "../components";
 import type { RetryMark, RetryOutcomes as Section, RetryTask } from "../types";
 import { taskInstancePath } from "./CriticalPath";
-import { formatDuration, middleTruncate } from "./parts";
+import { FailMark, RetryDot, SectionHead, formatDuration, middleTruncate } from "./parts";
 
 /** Rows shown before "+ N more". */
 export const TOP_ROWS = 5;
@@ -42,15 +42,7 @@ export function shownMarks(task: RetryTask): { marks: RetryMark[]; more: number 
 
 /** One mark: a round amber dot when a retry recovered, a red square when retries ran out. */
 export function Mark({ outcome }: { outcome: RetryMark["outcome"] }) {
-  return (
-    <svg className="dagwick-ro-mark" width="10" height="10" aria-hidden="true" focusable="false">
-      {outcome === "recovered" ? (
-        <circle cx="5" cy="5" r="4" className="dagwick-ro-mark--recovered" />
-      ) : (
-        <rect x="1" y="1" width="8" height="8" rx="1" className="dagwick-ro-mark--exhausted" />
-      )}
-    </svg>
-  );
+  return outcome === "recovered" ? <RetryDot /> : <FailMark />;
 }
 
 function Marks({ task }: { task: RetryTask }) {
@@ -120,10 +112,7 @@ export function RetryOutcomes({
   const hidden = data.tasks.length - rows.length;
   return (
     <section className="dagwick-ro" aria-label="Retry outcomes">
-      <div className="dagwick-ro-head">
-        <span className="dagwick-side-title">Retry outcomes</span>
-        <span className="dagwick-muted">flaky vs failing tasks · last {days} days</span>
-      </div>
+      <SectionHead title="Retry outcomes" subtitle="did retrying recover the task?" />
       {data.tasks.length === 0 ? (
         <p className="dagwick-ro-empty">No task needed a retry in {days} days</p>
       ) : (

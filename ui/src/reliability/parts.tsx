@@ -1,8 +1,21 @@
+import { type ReactNode, useId } from "react";
+
 /**
- * Shared pieces of the Run reliability panel (#165, #173): how durations are written,
- * how long names are cut, and the marks every section uses. Design rules: green for
- * success, amber for a retry (always a round dot) and for waiting (always a hatch), red
- * for a failure (a square or bar); everything else neutral. Never colour alone.
+ * Shared pieces of the Run reliability panel (#165, #173).
+ *
+ * Design rules, for every section:
+ * - Three status colours only: green for success (or a recovered task), amber for a
+ *   retry (always a round dot, `RetryDot`) and for waiting (always a hatch,
+ *   `QueueHatch`), red for a failure (always a square, `FailMark`, or ✕). Everything
+ *   else is neutral: the text colour for what matters (the critical path), greys for
+ *   context.
+ * - Shape plus colour, never colour alone: a dot, a square, a hatch or a word.
+ * - Numbers use tabular figures; durations are written 39s, 5m 20s, 1h 05m
+ *   (`formatDuration`, `Duration`).
+ * - Text: a title and a subtitle (`SectionHead`), at most one takeaway line per
+ *   section. Detail goes in tooltips (`Tooltip`).
+ * - Charts are inline SVG built with the tokens in styles.ts, in light and dark: no
+ *   chart library. Each has an aria-label summary and a visually hidden table.
  */
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -15,12 +28,22 @@ export function formatDuration(seconds: number): string {
   return `${Math.floor(s / 3600)}h ${pad(Math.floor((s % 3600) / 60))}m`;
 }
 
+/** A duration in tabular figures, so columns of them line up. */
+export function Duration({ seconds, estimated = false }: { seconds: number; estimated?: boolean }) {
+  return <span className="dagwick-num">{`${estimated ? "~" : ""}${formatDuration(seconds)}`}</span>;
+}
+
 /** A long task id cut in the middle, so the group and the task's own name both show. */
 export function middleTruncate(text: string, max = 32): string {
   if (text.length <= max) return text;
   const head = Math.ceil((max - 1) / 2);
   const tail = Math.floor((max - 1) / 2);
   return `${text.slice(0, head)}…${text.slice(text.length - tail)}`;
+}
+
+/** Text with `task names` in backticks, shown as code. */
+export function withCode(text: string): ReactNode[] {
+  return text.split("`").map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 }
 
 /** An id for an SVG pattern, from React's useId (whose characters `url(#…)` can't take). */
@@ -33,6 +56,24 @@ export function QueueHatch({ id }: { id: string }) {
       <rect width="6" height="6" className="dagwick-hatch-bg" />
       <line x1="0" y1="0" x2="0" y2="6" className="dagwick-hatch-line" />
     </pattern>
+  );
+}
+
+/** A retry: always an amber round dot. */
+export function RetryDot({ size = 10 }: { size?: number }) {
+  return (
+    <svg className="dagwick-mark" width={size} height={size} aria-hidden="true" focusable="false">
+      <circle cx={size / 2} cy={size / 2} r={size / 2 - 1} className="dagwick-mark--retry" />
+    </svg>
+  );
+}
+
+/** A failure: always a red square. */
+export function FailMark({ size = 10 }: { size?: number }) {
+  return (
+    <svg className="dagwick-mark" width={size} height={size} aria-hidden="true" focusable="false">
+      <rect x="1" y="1" width={size - 2} height={size - 2} rx="1" className="dagwick-mark--fail" />
+    </svg>
   );
 }
 
@@ -61,5 +102,31 @@ export function Swatch({ kind, hatch }: { kind: "critical" | "parallel" | "waiti
         />
       )}
     </svg>
+  );
+}
+
+/**
+ * Hover or keyboard focus shows the tooltip; screen readers get the same text through
+ * aria-describedby. `label` is what the focusable element is called.
+ */
+export function Tooltip({ tip, label, children }: { tip: ReactNode; label: string; children: ReactNode }) {
+  const id = svgId(useId(), "tip");
+  return (
+    <span className="dagwick-rl-has-tip" tabIndex={0} aria-describedby={id} aria-label={label}>
+      {children}
+      <span className="dagwick-rl-tip" role="tooltip" id={id}>
+        {tip}
+      </span>
+    </span>
+  );
+}
+
+/** A section's title (13 px, semibold) with its muted subtitle on the right. */
+export function SectionHead({ title, subtitle }: { title: string; subtitle?: ReactNode }) {
+  return (
+    <div className="dagwick-rv-head">
+      <h4 className="dagwick-rv-title">{title}</h4>
+      {subtitle && <span className="dagwick-rv-sub">{subtitle}</span>}
+    </div>
   );
 }

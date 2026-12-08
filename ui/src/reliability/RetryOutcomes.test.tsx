@@ -58,8 +58,8 @@ describe("RetryOutcomes", () => {
   it("draws a dot per recovery and a square per exhausted retry, newest on the right", () => {
     const html = render(section([task("load", ["recovered", "exhausted", "recovered"])]));
     const row = html.slice(html.indexOf("<tbody>"), html.indexOf("</tbody>"));
-    expect(count(row, /<circle[^>]*dagwick-ro-mark--recovered/g)).toBe(2);
-    expect(count(row, /<rect[^>]*dagwick-ro-mark--exhausted/g)).toBe(1);
+    expect(count(row, /<circle[^>]*dagwick-mark--retry/g)).toBe(2);
+    expect(count(row, /<rect[^>]*dagwick-mark--fail/g)).toBe(1);
     expect(row.indexOf("<rect")).toBeGreaterThan(row.indexOf("<circle"));
   });
 
@@ -103,7 +103,7 @@ describe("RetryOutcomes", () => {
     expect(shownMarks(many)).toMatchObject({ more: 7 });
     expect(shownMarks(many).marks).toHaveLength(MAX_MARKS);
     const html = render(section([many]));
-    expect(count(html, /dagwick-ro-mark--recovered/g)).toBe(MAX_MARKS + 1); // + the legend's
+    expect(count(html, /dagwick-mark--retry/g)).toBe(MAX_MARKS + 1); // + the legend's
     expect(html).toContain('dagwick-ro-more-marks">+7<');
     expect(shownMarks(task("x", Array<"recovered">(20).fill("recovered"))).more).toBe(0);
   });

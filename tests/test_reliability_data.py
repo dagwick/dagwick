@@ -92,6 +92,7 @@ def test_a_dag_without_runs_says_why_in_every_section(schema):
         "generated_at": "2026-12-01T12:00:00+00:00",
         "graph_version": None,
         "graph_versions": {"latest": 0, "older": 0, "unknown": 0},
+        "paused": None,
     }
     assert result["summary"]["reason"] == "no_runs"
     assert result["summary"]["success_rate"] is None
@@ -376,6 +377,40 @@ def test_fetch_keeps_the_query_budget_for_many_runs(airflow_db):
 
 def test_fetch_of_a_dag_without_a_serialized_version_is_none(airflow_db):
     assert fetch_reliability("missing", NOW) is None
+
+
+def _dag_row(engine, dag_id: str, paused: bool) -> None:
+    """The DAG's row in the ``dag`` table, with what this Airflow version requires."""
+    from airflow.models.dag import DagModel
+    from sqlalchemy import insert
+
+    row = {
+        "dag_id": dag_id,
+        "is_paused": paused,
+        "bundle_name": "dags-folder",
+        "max_active_tasks": 16,
+        "max_active_runs": 16,
+        "max_consecutive_failed_dag_runs": 0,
+        "has_task_concurrency_limits": False,
+    }
+    columns = DagModel.__table__.c
+    with engine.begin() as conn:
+        conn.execute(insert(DagModel.__table__), [{k: v for k, v in row.items() if k in columns}])
+
+
+@pytest.mark.parametrize("paused", [True, False])
+def test_fetch_says_whether_the_dag_is_paused_without_another_query(airflow_db, schema, paused):
+    _seed(airflow_db)
+    _dag_row(airflow_db, "demo", paused)
+    statements = _count_queries(airflow_db)
+    result = _check(fetch_reliability("demo", NOW), schema)
+    assert len(statements) <= 4
+    assert result["window"]["paused"] is paused
+
+
+def test_fetch_of_a_dag_without_a_dag_row_does_not_know_if_it_is_paused(airflow_db, schema):
+    _seed(airflow_db)
+    assert _check(fetch_reliability("demo", NOW), schema)["window"]["paused"] is None
 
 
 def test_fetch_of_a_dag_without_runs(airflow_db, schema):

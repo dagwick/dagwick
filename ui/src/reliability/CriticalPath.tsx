@@ -1,9 +1,8 @@
 import { useId } from "react";
 
 import { AirflowLink } from "../components";
-import { withCode } from "../RunHealth";
 import type { CriticalPath as Section, CriticalPathTask as Task } from "../types";
-import { QueueHatch, Swatch, formatDuration, middleTruncate, svgId } from "./parts";
+import { QueueHatch, SectionHead, Swatch, formatDuration, middleTruncate, svgId, withCode } from "./parts";
 
 /** The chart draws at most this many rows; beyond it, the critical path folds by task group. */
 export const MAX_ROWS = 25;
@@ -236,6 +235,13 @@ function Legend({ hatch }: { hatch: string }) {
   );
 }
 
+/** What the chart shows, in one sentence: its aria-label. */
+export function chartSummary(data: Section): string {
+  const on = data.tasks.filter((t) => t.on_path).length;
+  const tasks = `${data.tasks.length} ${data.tasks.length === 1 ? "task" : "tasks"}`;
+  return `Critical path of run ${data.run_id}: ${on} of ${tasks} on the path, the run took ${formatDuration(data.duration_seconds ?? 0)}`;
+}
+
 /** Every task, with its times, for screen readers: the chart's text alternative. */
 function TaskTable({ data }: { data: Section }) {
   return (
@@ -280,19 +286,17 @@ export function CriticalPath({ data, dagId }: { data: Section; dagId: string }) 
   const props: RowProps = { runId, dagId, duration, hatch };
   return (
     <section className="dagwick-cp" aria-label="Critical path">
-      <div className="dagwick-cp-head">
-        <span className="dagwick-side-title">Critical path</span>
-        <span className="dagwick-muted">
-          tasks that determine run duration · typical run{data.fallback ? ", none succeeded in the last 7 days" : ""}
-        </span>
-      </div>
+      <SectionHead
+        title="Critical path"
+        subtitle={`tasks that determine run duration · typical run${data.fallback ? ", none succeeded in the last 7 days" : ""}`}
+      />
       {data.takeaway && <p className="dagwick-cp-takeaway">{withCode(data.takeaway.text)}</p>}
       <svg className="dagwick-cp-defs" width="0" height="0" aria-hidden="true" focusable="false">
         <defs>
           <QueueHatch id={hatch} />
         </defs>
       </svg>
-      <div className="dagwick-cp-chart">
+      <div className="dagwick-cp-chart" role="group" aria-label={chartSummary(data)}>
         {chartRows(data.tasks).map((row) =>
           row.kind === "task" ? (
             <TaskRow key={row.task.task_id} task={row.task} {...props} />

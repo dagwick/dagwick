@@ -95,10 +95,6 @@ describe("the reliability level", () => {
     expect(id).toBeTruthy();
     expect(html).toContain(`role="tooltip" id="${id}"`);
   });
-
-  it("says it is not part of the score", () => {
-    expect(render()).toContain("last 30 days · not part of the score");
-  });
 });
 
 describe("the metrics", () => {

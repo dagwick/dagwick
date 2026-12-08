@@ -1,0 +1,381 @@
+{
+  "window": {
+    "days": 30,
+    "runs": 10,
+    "detail_runs": 10,
+    "truncated": false,
+    "generated_at": "2026-12-01T06:00:00+00:00",
+    "graph_version": "v1",
+    "graph_versions": {
+      "latest": 10,
+      "older": 0,
+      "unknown": 0
+    },
+    "paused": false
+  },
+  "level": {
+    "level": "at_risk",
+    "label": "At risk",
+    "reasons": [
+      {
+        "code": "success_rate",
+        "text": "90% of runs succeeded (reliable needs 98%)"
+      },
+      {
+        "code": "retry_rate",
+        "text": "22.4% of tasks retried"
+      },
+      {
+        "code": "recent_failure",
+        "text": "1 failed run in the last 7 days"
+      }
+    ],
+    "thresholds": {
+      "reliable_success": 98.0,
+      "unreliable_success": 90.0,
+      "reliable_retry_rate": 2.0,
+      "quiet_days": 7,
+      "min_runs": 5
+    },
+    "reason": null
+  },
+  "summary": {
+    "runs": 10,
+    "succeeded": 9,
+    "failed": 1,
+    "success_rate": 90.0,
+    "tasks_finished": 49,
+    "tasks_retried": 11,
+    "retry_rate": 22.4,
+    "last_run": {
+      "run_id": "scheduled__run_0",
+      "state": "success",
+      "end": "2026-11-30T06:04:22+00:00"
+    },
+    "last_failure": {
+      "run_id": "scheduled__run_3",
+      "state": "failed",
+      "end": "2026-11-28T18:04:13+00:00"
+    },
+    "last_success": {
+      "run_id": "scheduled__run_0",
+      "state": "success",
+      "end": "2026-11-30T06:04:22+00:00"
+    },
+    "quiet_days": 7,
+    "failed_recently": 1,
+    "freshness": {
+      "scheduled": true,
+      "no_schedule_reason": null,
+      "expected_interval_seconds": 43200.0,
+      "stale": false
+    },
+    "reason": null
+  },
+  "critical_path": {
+    "run_id": "scheduled__run_5",
+    "start": "2026-11-27T18:00:00+00:00",
+    "duration_seconds": 267.0,
+    "version": "v1",
+    "fallback": false,
+    "runs": 9,
+    "path": [
+      "extract",
+      "transform_orders",
+      "load",
+      "notify"
+    ],
+    "tasks": [
+      {
+        "task_id": "extract",
+        "group": null,
+        "start": 2.0,
+        "end": 40.0,
+        "waiting": 2.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "enrich_geo",
+        "group": null,
+        "start": 43.0,
+        "end": 183.0,
+        "waiting": 2.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": false,
+        "critical": false,
+        "on_path_pct": 0.0,
+        "slack": 22.0,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "transform_orders",
+        "group": null,
+        "start": 71.0,
+        "end": 205.0,
+        "waiting": 30.0,
+        "failed": [
+          [
+            71.0,
+            90.0
+          ]
+        ],
+        "between_tries": [
+          [
+            90.0,
+            102.0
+          ]
+        ],
+        "gaps": [],
+        "tries": 2,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 2,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "load",
+        "group": null,
+        "start": 208.0,
+        "end": 255.0,
+        "waiting": 2.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "notify",
+        "group": null,
+        "start": 258.0,
+        "end": 263.0,
+        "waiting": 2.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      }
+    ],
+    "takeaway": {
+      "kind": "longest_off_path",
+      "task_id": "enrich_geo",
+      "share_pct": 52,
+      "text": "`enrich_geo` is the longest task but off the critical path: optimising it saves 0 s."
+    },
+    "reason": null
+  },
+  "drift": {
+    "reason": "not_implemented"
+  },
+  "retries": {
+    "tasks": [
+      {
+        "task_id": "load",
+        "pattern": "failing",
+        "retried": 1,
+        "recovered": 0,
+        "exhausted": 1,
+        "retried_runs": 1,
+        "runs": 10,
+        "mapped": null,
+        "overhead_seconds": 35.0,
+        "marks": [
+          {
+            "outcome": "exhausted",
+            "run_id": "scheduled__run_3",
+            "map_index": -1
+          }
+        ],
+        "latest": {
+          "run_id": "scheduled__run_3",
+          "map_index": -1,
+          "try_number": 2
+        }
+      },
+      {
+        "task_id": "transform_orders",
+        "pattern": "flaky",
+        "retried": 10,
+        "recovered": 10,
+        "exhausted": 0,
+        "retried_runs": 10,
+        "runs": 10,
+        "mapped": null,
+        "overhead_seconds": 290.0,
+        "marks": [
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_9",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_8",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_7",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_6",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_5",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_4",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_3",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_2",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_1",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "scheduled__run_0",
+            "map_index": -1
+          }
+        ],
+        "latest": {
+          "run_id": "scheduled__run_0",
+          "map_index": -1,
+          "try_number": 2
+        }
+      }
+    ],
+    "flaky_runs": {
+      "recovered": 1,
+      "failed": 1
+    },
+    "reason": null
+  },
+  "time_lost": {
+    "seconds": 705.0,
+    "estimated": false,
+    "runs": 10,
+    "window_runs": 10,
+    "share_pct": 26.6,
+    "breakdown": {
+      "retries": 325.0,
+      "queue": 190.0,
+      "scheduling": 190.0
+    },
+    "top_tasks": [
+      {
+        "task_id": "transform_orders",
+        "seconds": 610.0,
+        "retries": 290.0,
+        "queue": 160.0,
+        "scheduling": 160.0,
+        "runs": 10,
+        "cause": {
+          "kind": "worker",
+          "text": "waiting for a worker",
+          "share_pct": 100.0
+        }
+      },
+      {
+        "task_id": "load",
+        "seconds": 57.0,
+        "retries": 35.0,
+        "queue": 11.0,
+        "scheduling": 11.0,
+        "runs": 10,
+        "cause": {
+          "kind": "worker",
+          "text": "waiting for a worker",
+          "share_pct": 100.0
+        }
+      },
+      {
+        "task_id": "extract",
+        "seconds": 20.0,
+        "retries": 0.0,
+        "queue": 10.0,
+        "scheduling": 10.0,
+        "runs": 10,
+        "cause": {
+          "kind": "worker",
+          "text": "waiting for a worker",
+          "share_pct": 100.0
+        }
+      }
+    ],
+    "cause": {
+      "kind": "worker",
+      "text": "waiting for a worker",
+      "share_pct": 100.0
+    },
+    "waits_longer_than_runs": [],
+    "rescheduled_sensors": [],
+    "left_out": {
+      "deferred": 0,
+      "no_queue_time": 0
+    },
+    "reason": null
+  }
+}

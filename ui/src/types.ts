@@ -47,110 +47,6 @@ export interface FleetIssue {
   gain: number;
 }
 
-export interface RunHealth {
-  window_days: number;
-  runs: number;
-  succeeded: number;
-  failed: number;
-  success_rate: number | null;
-  tasks_finished: number;
-  tasks_retried: number;
-  retry_rate: number | null;
-  median_seconds: number | null;
-  duration_trend_pct: number | null;
-  last_state: string | null;
-  last_end: string | null;
-  truncated: boolean;
-  earlier_median_seconds: number | null;
-  verdict: Verdict;
-  strip: StripRun[];
-  /** The tasks behind the failed runs, most failures first (top 3). */
-  failing_tasks?: FailingTask[];
-  /** How many distinct tasks failed in the window (may exceed ``failing_tasks.length``). */
-  failing_tasks_total?: number;
-  /** Set while the latest runs are failing: how many in a row and since when. */
-  failing_streak?: FailingStreak | null;
-  /** Tasks that only succeeded after a retry, most retried runs first (top 3). */
-  flaky_tasks?: FlakyTask[];
-  /** How many distinct tasks needed a retry to succeed in the window. */
-  flaky_tasks_total?: number;
-  /** Failed runs whose next run succeeded with the same DAG version. */
-  flaky_runs?: number;
-  /** Missing on older servers; null when it could not be read. */
-  freshness?: Freshness | null;
-}
-
-export type VerdictKind = "not_enough" | "healthy" | "flaky" | "broken" | "stale" | "failed" | "slower";
-
-/** One line that says what the run health numbers mean; task names are in `backticks`. */
-export interface Verdict {
-  kind: VerdictKind;
-  label: string;
-  text: string;
-}
-
-/** One square of the run strip: a finished run in the window, oldest first. */
-export interface StripRun {
-  run_id: string;
-  state: string;
-  end: string | null;
-  failed_task: string | null;
-  /** Failed, then the next run succeeded with the same code (missing on older servers). */
-  flaky?: boolean;
-}
-
-/** A task that ended ``failed`` (not ``upstream_failed``) in failed runs of the window. */
-export interface FailingTask {
-  task_id: string;
-  /** Failed runs this task failed in (a mapped task counts once per run). */
-  failed_runs: number;
-  /** ``failed_runs`` as a share of all failed runs, 0–100. */
-  share_pct: number;
-  /** How many runs of the current failing streak this task failed in. */
-  streak_runs: number;
-  last_failed: string | null;
-  last_run_id: string;
-  /** Map index of the latest failed try, or null for an unmapped task. */
-  last_map_index: number | null;
-  last_try_number: number | null;
-}
-
-/** A task that ended ``success`` only on a try after the first, in the window's runs. */
-export interface FlakyTask {
-  task_id: string;
-  /** Runs this task needed a retry in (a mapped task counts once per run). */
-  retried_runs: number;
-  /** ``retried_runs`` as a share of all finished runs, 0–100. */
-  share_pct: number;
-  last_retried: string | null;
-  last_run_id: string;
-  last_map_index: number | null;
-  /** The try that failed before the success, for the log link. */
-  failed_try_number: number | null;
-}
-
-export interface FailingStreak {
-  runs: number;
-  /** When the oldest run of the streak ended. */
-  since: string | null;
-}
-
-export type NoScheduleReason = "manual" | "once" | "continuous" | "assets" | "unsupported";
-
-/** Last success against the schedule (src/dagwick/freshness.py). */
-export interface Freshness {
-  scheduled: boolean;
-  no_schedule_reason: NoScheduleReason | null;
-  expected_interval_seconds: number | null;
-  last_success: string | null;
-  age_seconds: number | null;
-  stale: boolean;
-  stale_after_seconds: number | null;
-  missed_runs: number | null;
-  missed_since: string | null;
-  is_paused: boolean;
-}
-
 export interface FleetHealth {
   runs: number;
   success_rate: number | null;
@@ -253,6 +149,12 @@ export interface ReliabilityWindow {
   detail_runs: number;
   truncated: boolean;
   generated_at: string;
+  /** The DAG version of the latest task graph (older servers omit it). */
+  graph_version?: string | null;
+  /** Detail runs read with the latest graph, an older version's graph, or the latest because their version is unknown. */
+  graph_versions?: { latest: number; older: number; unknown: number };
+  /** Whether the DAG is paused now; null when unknown (older servers omit it). */
+  paused?: boolean | null;
 }
 
 /** Retries, queue and scheduling, in seconds; queue and scheduling are null without queue times. */
@@ -362,4 +264,21 @@ export interface RetryOutcomes {
   /** Failed runs followed by a success of the same DAG version; null when versions aren't recorded. */
   flaky_runs: { recovered: number; failed: number } | null;
   reason: "no_runs" | null;
+}
+
+/** A section a later issue fills in (#171): only why it has no data yet. */
+export interface PendingSection {
+  reason: string;
+}
+
+/** The whole `GET /dagwick/api/reliability` response (#167): tests/schemas/reliability.json. */
+export interface Reliability {
+  window: ReliabilityWindow;
+  level: ReliabilityLevel;
+  summary: ReliabilitySummary;
+  critical_path: CriticalPath;
+  /** Duration drift (#171); a pending section until it lands. */
+  drift: PendingSection;
+  retries: RetryOutcomes;
+  time_lost: TimeLost;
 }
