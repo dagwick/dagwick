@@ -218,9 +218,19 @@ def _earlier_try_table():
     return TaskInstanceHistory
 
 
-def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=None):
+def _seed(
+    engine,
+    dag_id: str = "demo",
+    runs: int = 3,
+    tasks: int = 2,
+    version=None,
+    failed=(2,),
+    timetable=None,
+):
     """Runs of extract_0 -> extract_1 -> ..., each task's first try of the newest run
-    failed and was retried. Returns the DAG version id of the serialized DAG."""
+    failed and was retried; the runs numbered in ``failed`` failed (0 is the newest).
+    ``timetable`` is the serialized DAG's (none: no schedule). Returns the DAG version
+    id of the serialized DAG."""
     import uuid
 
     from airflow.models.dagrun import DagRun
@@ -233,6 +243,7 @@ def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=N
     data = {
         "dag": {
             "dag_id": dag_id,
+            **({"timetable": timetable} if timetable else {}),
             "tasks": [
                 {"__var": {"task_id": n, "downstream_task_ids": names[i + 1 : i + 2]}}
                 for i, n in enumerate(names)
@@ -263,7 +274,7 @@ def _seed(engine, dag_id: str = "demo", runs: int = 3, tasks: int = 2, version=N
                     "dag_id": dag_id,
                     "run_id": f"run_{r}",
                     "run_type": "scheduled",
-                    "state": "failed" if r == 2 else "success",
+                    "state": "failed" if r in failed else "success",
                     "start_date": start,
                     "end_date": start + timedelta(minutes=tasks),
                     "queued_at": None,  # not recorded: unknown
@@ -387,6 +398,8 @@ def _dag_row(engine, dag_id: str, paused: bool) -> None:
     row = {
         "dag_id": dag_id,
         "is_paused": paused,
+        "is_stale": False,
+        "fileloc": f"/dags/{dag_id}.py",
         "bundle_name": "dags-folder",
         "max_active_tasks": 16,
         "max_active_runs": 16,
