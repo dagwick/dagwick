@@ -67,7 +67,13 @@ const FLEET = [
 ];
 
 const draw = (dags: FleetDag[]) => renderToStaticMarkup(<Fleet dags={dags} truncated={false} />);
-const text = (html: string) => html.replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
+/** The text between the tags, for comparing what a reader sees. Static markup from React: not a sanitiser. */
+const text = (html: string) =>
+  html
+    .split(/<[^>]*>/)
+    .join("")
+    .split("&#x27;")
+    .join("'");
 
 describe("the fleet page with reliability", () => {
   const html = draw(FLEET);
@@ -80,7 +86,7 @@ describe("the fleet page with reliability", () => {
 
   it("links the DAGs that lost the most time, most first", () => {
     const top = html.slice(html.indexOf("Most time lost:"), html.indexOf("dagwick-frv-chips"));
-    expect(top.match(/class="dagwick-frv-dag"[^>]*>([^<]+)</g)?.map((m) => m.split(">")[1].replace("<", ""))).toEqual([
+    expect([...top.matchAll(/class="dagwick-frv-dag"[^>]*>([^<]+)</g)].map((m) => m[1])).toEqual([
       "ingest_orders",
       "load_ledger",
     ]);
