@@ -9,7 +9,20 @@ import { gradeFor, useThresholds } from "./grades";
 import { csvFileName, download, fleetCsv } from "./csv";
 import { type Scope, inScope, readScope, scopeLabel, scopeOptions, writeScope } from "./scope";
 import { useSeason } from "./useSeason";
-import type { FleetDag, Grade } from "./types";
+import {
+  FILTER_LEVELS,
+  type FilterLevel,
+  LEVEL_LABEL,
+  byReliability,
+  byTimeLost,
+  levelTip,
+  lostText,
+  lostTip,
+  summarise,
+  summaryLine,
+} from "./fleetReliability";
+import { formatDuration } from "./reliability/parts";
+import type { FleetDag, Grade, ReliabilityLevelName } from "./types";
 
 const GRADES: Grade[] = ["A", "B", "C", "D", "F"];
 const GRADE_LABEL: Record<Grade, string> = { A: "Shining", B: "Steady", C: "Dim", D: "Flickering", F: "Out" };
@@ -32,8 +45,21 @@ const SORTS = [
   { id: "worst", label: "Needs care" },
   { id: "best", label: "Healthiest" },
   { id: "name", label: "A–Z" },
+  { id: "reliability", label: "Least reliable" },
+  { id: "lost", label: "Most time lost" },
 ] as const;
 type Sort = (typeof SORTS)[number]["id"];
+/** The reliability sorts only make sense when the server sent reliability. */
+const RELIABILITY_SORTS: Sort[] = ["reliability", "lost"];
+const BY: Record<Sort, (a: FleetDag, b: FleetDag) => number> = {
+  worst: (a, b) => a.score - b.score,
+  best: (a, b) => b.score - a.score,
+  name: (a, b) => a.dag_id.localeCompare(b.dag_id),
+  reliability: byReliability,
+  lost: byTimeLost,
+};
+/** Days the fleet's reliability covers (the server's window). */
+const RELIABILITY_DAYS = 30;
 const MAX_CHIPS = 3;
 const MAX_COMMON = 6;
 
@@ -57,12 +83,14 @@ export function FleetView() {
   return <Fleet dags={data.dags} truncated={data.truncated} />;
 }
 
-function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolean }) {
+/** The fleet page for a list already loaded (exported for tests). */
+export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolean }) {
   const seasonState = useSeason();
   const season = seasonState.season;
   const [query, setQuery] = useState("");
   const [grade, setGrade] = useState<Grade>();
   const [issue, setIssue] = useState<{ id: string; title: string }>();
+  const [level, setLevel] = useState<FilterLevel>();
   const [sort, setSort] = useState<Sort>("worst");
   const [scope, setScopeState] = useState<Scope>(() => readScope(window.location.search));
 
@@ -72,6 +100,7 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
     setScopeState(next);
     setGrade(undefined);
     setIssue(undefined);
+    setLevel(undefined);
     const { pathname, search, hash } = window.location;
     window.history.replaceState(window.history.state, "", pathname + writeScope(search, next) + hash);
   };
@@ -79,8 +108,10 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
   const { owners: ownerOptions, tags: tagOptions } = useMemo(() => scopeOptions(fleet, scope), [fleet, scope]);
   const dags = useMemo(() => fleet.filter((d) => inScope(d, scope)), [fleet, scope]);
   const label = scopeLabel(scope);
-
-
+  const reliability = useMemo(() => summarise(dags), [dags]);
+  // Older servers, or a reliability read that failed: the page looks as it did before.
+  const hasReliability = reliability.known > 0;
+  const sorts = hasReliability ? SORTS : SORTS.filter((s) => !RELIABILITY_SORTS.includes(s.id));
 
   const avg = dags.reduce((s, d) => s + d.score, 0) / dags.length;
   const thresholds = useThresholds();
@@ -113,14 +144,13 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
         (d) =>
           (!grade || d.grade === grade) &&
           (!issue || d.issues.some((i) => i.id === issue.id)) &&
+          (!level || d.reliability?.level === level) &&
           (!q || d.dag_id.toLowerCase().includes(q) || d.owners.toLowerCase().includes(q)),
       )
-      .sort((a, b) =>
-        sort === "name" ? a.dag_id.localeCompare(b.dag_id) : sort === "best" ? b.score - a.score : a.score - b.score,
-      );
-  }, [dags, query, grade, issue, sort]);
+      .sort(BY[sort]);
+  }, [dags, query, grade, issue, level, sort]);
 
-  const filtered = Boolean(grade || issue || query.trim());
+  const filtered = Boolean(grade || issue || level || query.trim());
 
   if (dags.length === 0)
     return (
@@ -196,8 +226,10 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
         })}
       </section>
 
+      {hasReliability && <ReliabilitySummary summary={reliability} level={level} onLevel={setLevel} />}
+
       <div className="dagwick-fleet-grid">
-        <section className="dagwick-list">
+        <section className={`dagwick-list${hasReliability ? " dagwick-list--rv" : ""}`}>
           <div className="dagwick-toolbar">
             <div className="dagwick-search-wrap">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -230,7 +262,7 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
               onChange={(tag) => setScope({ ...scope, tag })}
             />
             <div className="dagwick-seg" role="radiogroup" aria-label="Sort">
-              {SORTS.map((s) => (
+              {sorts.map((s) => (
                 <button
                   key={s.id}
                   role="radio"
@@ -258,62 +290,74 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
               </span>
               {grade && <FilterChip onClear={() => setGrade(undefined)}>Grade {grade}</FilterChip>}
               {issue && <FilterChip onClear={() => setIssue(undefined)}>{issue.title}</FilterChip>}
+              {level && <FilterChip onClear={() => setLevel(undefined)}>{LEVEL_LABEL[level]}</FilterChip>}
               {query.trim() && <FilterChip onClear={() => setQuery("")}>“{query.trim()}”</FilterChip>}
             </div>
           )}
           {rows.length === 0 ? (
             <div className="dagwick-clear">No DAG matches.</div>
           ) : (
-            <ul className="dagwick-rows">
-              {rows.map((d) => (
-                <li key={d.dag_id}>
-                  <DagLink dagId={d.dag_id} className={`dagwick-row dagwick-row--${d.grade}`}>
-                    <MiniRing score={d.score} grade={d.grade} />
-                    <div className="dagwick-row-main">
-                      <div className="dagwick-row-title">
-                        <span className="dagwick-row-name">{d.dag_id}</span>
-                        {d.is_paused && <span className="dagwick-tag">paused</span>}
-                      </div>
-                      <div className="dagwick-row-sub dagwick-muted">
-                        {d.owners && <span>{d.owners}</span>}
-                        <span>
-                          {d.counts.fail + d.counts.warn === 0
-                            ? "All checks passing"
-                            : `${d.counts.fail} failing · ${d.counts.warn} to improve`}
-                        </span>
-                        {d.counts.ack > 0 && <span>{d.counts.ack} acknowledged</span>}
-                        {(d.expired_acks ?? 0) > 0 && (
-                          <span className="dagwick-health-low">
-                            {d.expired_acks} {d.expired_acks === 1 ? "ack" : "acks"} expired
+            <>
+              {hasReliability && (
+                <div className="dagwick-rows-head" aria-hidden="true">
+                  <span />
+                  <span>DAG</span>
+                  <span>Reliability</span>
+                  <span>Time lost ({RELIABILITY_DAYS} d)</span>
+                </div>
+              )}
+              <ul className="dagwick-rows">
+                {rows.map((d) => (
+                  <li key={d.dag_id}>
+                    <DagLink dagId={d.dag_id} className={`dagwick-row dagwick-row--${d.grade}`}>
+                      <MiniRing score={d.score} grade={d.grade} />
+                      <div className="dagwick-row-main">
+                        <div className="dagwick-row-title">
+                          <span className="dagwick-row-name">{d.dag_id}</span>
+                          {d.is_paused && <span className="dagwick-tag">paused</span>}
+                        </div>
+                        <div className="dagwick-row-sub dagwick-muted">
+                          {d.owners && <span>{d.owners}</span>}
+                          <span>
+                            {d.counts.fail + d.counts.warn === 0
+                              ? "All checks passing"
+                              : `${d.counts.fail} failing · ${d.counts.warn} to improve`}
                           </span>
-                        )}
-                        {d.health && d.health.runs > 0 && d.health.success_rate !== null && (
-                          <span className={d.health.success_rate < 90 ? "dagwick-health-low" : undefined}>
-                            {d.health.success_rate}% of {d.health.runs} runs succeeded
-                          </span>
-                        )}
-                      </div>
-                      {d.issues.length > 0 && (
-                        <div className="dagwick-row-issues">
-                          {d.issues.slice(0, MAX_CHIPS).map((i) => (
-                            <span key={i.id} className={`dagwick-ichip dagwick-ichip--${i.status}`}>
-                              {i.title}
+                          {d.counts.ack > 0 && <span>{d.counts.ack} acknowledged</span>}
+                          {(d.expired_acks ?? 0) > 0 && (
+                            <span className="dagwick-health-low">
+                              {d.expired_acks} {d.expired_acks === 1 ? "ack" : "acks"} expired
                             </span>
-                          ))}
-                          {d.issues.length > MAX_CHIPS && (
-                            <span className="dagwick-ichip dagwick-ichip--more">+{d.issues.length - MAX_CHIPS}</span>
+                          )}
+                          {d.health && d.health.runs > 0 && d.health.success_rate !== null && (
+                            <span className={d.health.success_rate < 90 ? "dagwick-health-low" : undefined}>
+                              {d.health.success_rate}% of {d.health.runs} runs succeeded
+                            </span>
                           )}
                         </div>
-                      )}
-                    </div>
-                    <GradeBadge grade={d.grade} />
-                    <span className="dagwick-row-go" aria-hidden="true">
-                      ›
-                    </span>
-                  </DagLink>
-                </li>
-              ))}
-            </ul>
+                        {d.issues.length > 0 && (
+                          <div className="dagwick-row-issues">
+                            {d.issues.slice(0, MAX_CHIPS).map((i) => (
+                              <span key={i.id} className={`dagwick-ichip dagwick-ichip--${i.status}`}>
+                                {i.title}
+                              </span>
+                            ))}
+                            {d.issues.length > MAX_CHIPS && (
+                              <span className="dagwick-ichip dagwick-ichip--more">+{d.issues.length - MAX_CHIPS}</span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {hasReliability && <RowReliability dag={d} />}
+                      <GradeBadge grade={d.grade} />
+                      <span className="dagwick-row-go" aria-hidden="true">
+                        ›
+                      </span>
+                    </DagLink>
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
         </section>
 
@@ -358,9 +402,9 @@ function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolea
           </div>
         </aside>
         <footer className="dagwick-foot dagwick-muted">
-          {truncated ? `Showing the first ${fleet.length} DAGs. ` : ""}Grades come from each DAG's latest
-          version, plus recent runs for the sensor and late-run checks. Success rates are shown for context and
-          don't change the grade. · {BRAND} {VERSION}
+          {truncated ? `Showing the first ${fleet.length} DAGs. ` : ""}Grades come from each DAG's latest version, plus
+          recent runs for the sensor and late-run checks. Success rates, reliability and time lost are shown for context
+          and don't change the grade. · {BRAND} {VERSION}
         </footer>
       </div>
     </>
@@ -373,6 +417,110 @@ function Stat({ value, label, tone }: { value: ReactNode; label: string; tone?: 
       <span className="dagwick-stat-value">{value}</span>
       <span className="dagwick-stat-label">{label}</span>
     </div>
+  );
+}
+
+/** Where the fleet is bleeding: levels as filter chips, time lost, and the DAGs that lost the most. */
+export function ReliabilitySummary({
+  summary,
+  level,
+  onLevel,
+}: {
+  summary: ReturnType<typeof summarise>;
+  level?: FilterLevel;
+  onLevel: (level?: FilterLevel) => void;
+}) {
+  return (
+    <section className="dagwick-frv" aria-label="Run reliability">
+      <div className="dagwick-frv-text">
+        <p className="dagwick-frv-line">
+          <span className="dagwick-frv-title">Run reliability</span> {summaryLine(summary, RELIABILITY_DAYS)}
+        </p>
+        {summary.top.length > 0 && (
+          <p className="dagwick-frv-top dagwick-muted">
+            Most time lost:{" "}
+            {summary.top.map((t, i) => (
+              <span key={t.dagId}>
+                {i > 0 && " · "}
+                <DagLink dagId={t.dagId} className="dagwick-frv-dag">
+                  {t.dagId}
+                </DagLink>{" "}
+                <span className="dagwick-num">{formatDuration(t.seconds)}</span>
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+      <div className="dagwick-frv-chips" role="group" aria-label="Filter by reliability">
+        {FILTER_LEVELS.map((l) => {
+          const n = summary.counts[l];
+          const active = level === l;
+          return (
+            <button
+              key={l}
+              className={`dagwick-frv-chip${active ? " is-active" : ""}`}
+              disabled={n === 0 && !active}
+              onClick={() => onLevel(active ? undefined : l)}
+              aria-pressed={active}
+            >
+              <LevelMark level={l} />
+              {LEVEL_LABEL[l]} <span className="dagwick-num dagwick-muted">{n}</span>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** Shape and colour together: a green dot, an amber dot, a red square, a hollow ring when unknown. */
+export function LevelMark({ level }: { level: ReliabilityLevelName }) {
+  return (
+    <svg
+      className={`dagwick-lmark dagwick-lmark--${level}`}
+      width="10"
+      height="10"
+      viewBox="0 0 10 10"
+      aria-hidden="true"
+    >
+      {level === "unreliable" ? (
+        <rect x="1" y="1" width="8" height="8" rx="1" />
+      ) : level === "not_enough_runs" ? (
+        <circle cx="5" cy="5" r="3.5" fill="none" strokeWidth="1.5" />
+      ) : (
+        <circle cx="5" cy="5" r="4" />
+      )}
+    </svg>
+  );
+}
+
+/** The row's Reliability and Time lost cells. Tooltips use title: the row is a link, so nothing inside may take focus. */
+export function RowReliability({ dag }: { dag: FleetDag }) {
+  const r = dag.reliability;
+  const lost = lostText(dag);
+  return (
+    <span className="dagwick-row-rv">
+      <span className="dagwick-row-level" title={r ? levelTip(dag) : "Reliability couldn't be read for this DAG"}>
+        {r ? (
+          <>
+            <LevelMark level={r.level} />
+            <span>{LEVEL_LABEL[r.level]}</span>
+          </>
+        ) : (
+          <span className="dagwick-muted">–</span>
+        )}
+      </span>
+      <span className="dagwick-row-lost dagwick-num" title={lostTip(dag)}>
+        <span className="dagwick-sr-only">Time lost in {RELIABILITY_DAYS} days: </span>
+        {lost}
+        {lost !== "–" && (
+          <span className="dagwick-row-lost-unit dagwick-muted" aria-hidden="true">
+            {" "}
+            lost
+          </span>
+        )}
+      </span>
+    </span>
   );
 }
 

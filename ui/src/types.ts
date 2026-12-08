@@ -66,6 +66,31 @@ export interface ScoreHistory {
   truncated: boolean;
 }
 
+/** Time lost on the fleet page (#176): the DAG tab's measure from each DAG's newest runs. */
+export interface FleetTimeLost {
+  /** Seconds lost to retries and waiting on the critical path, scaled to the window; null without runs. */
+  seconds: number | null;
+  /** True when the DAG ran more than the runs read, so the total is scaled up. */
+  estimated: boolean;
+  /** Runs read, and finished runs in the window. */
+  runs: number;
+  window_runs: number;
+  share_pct: number | null;
+  breakdown: TimeLostParts | null;
+  reason: "no_runs" | "no_critical_path" | "no_queue_times" | null;
+}
+
+/** A DAG's run reliability on the fleet page (#176). Never part of the score. */
+export interface FleetReliability {
+  level: ReliabilityLevelName;
+  label: string;
+  reasons: { code: string; text: string }[];
+  /** Finished runs in the window. */
+  runs: number;
+  /** null when the DAG's task graph couldn't be read. */
+  time_lost: FleetTimeLost | null;
+}
+
 export interface FleetDag {
   dag_id: string;
   score: number;
@@ -78,6 +103,8 @@ export interface FleetDag {
   tags?: string[];
   issues: FleetIssue[];
   health?: FleetHealth;
+  /** Missing on older servers, or when it couldn't be read. */
+  reliability?: FleetReliability;
 }
 
 export interface FleetReport {

@@ -12,6 +12,7 @@ from datetime import timedelta
 
 import pytest
 from test_reliability_data import NOW, _count_queries, _dag_row, _seed
+from test_reliability_types import TYPES, interfaces
 
 from dagwick import reliability
 from dagwick.reliability import (
@@ -276,6 +277,10 @@ def test_the_fleet_endpoint_adds_reliability_to_every_dag(airflow_db, monkeypatc
     monkeypatch.setattr(api, "_score_by_id", score)
     found = api.fleet(user=object())
     assert [d["dag_id"] for d in found["dags"]] == ids
+    ui = interfaces(TYPES.read_text("utf-8"))
     for dag in found["dags"]:
-        assert set(dag["reliability"]) == {"level", "label", "reasons", "runs", "time_lost"}
+        # The fields ui/src/types.ts declares, so the fleet page reads what the server sends.
+        assert set(dag["reliability"]) == ui["FleetReliability"]
+        assert set(dag["reliability"]["time_lost"]) == ui["FleetTimeLost"]
+        assert set(dag["reliability"]["time_lost"]["breakdown"]) == ui["TimeLostParts"]
     json.dumps(found)

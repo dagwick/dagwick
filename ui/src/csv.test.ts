@@ -44,18 +44,41 @@ describe("fleetCsv", () => {
   it("writes a header and one row per DAG", () => {
     const lines = fleetCsv([dag()]).split("\r\n");
     expect(lines[0]).toBe(FLEET_COLUMNS.join(","));
-    expect(lines[1]).toBe("load_payments,data-team,finance; team:data,false,74.5,C,retries; tags,docs,0,12,91.7");
+    expect(lines[1]).toBe("load_payments,data-team,finance; team:data,false,74.5,C,retries; tags,docs,0,12,91.7,,");
     expect(lines[2]).toBe("");
   });
 
   it("leaves unknown values empty", () => {
     const row = fleetCsv([dag({ tags: undefined, issues: [], health: undefined })]).split("\r\n")[1];
-    expect(row).toBe("load_payments,data-team,,false,74.5,C,,,0,0,");
+    expect(row).toBe("load_payments,data-team,,false,74.5,C,,,0,0,,,");
   });
 
   it("counts the expired acks", () => {
     const row = fleetCsv([dag({ expired_acks: 2 })]).split("\r\n")[1];
     expect(row.split(",")[FLEET_COLUMNS.indexOf("expired_acks")]).toBe("2");
+  });
+
+  it("adds the reliability level and time lost when the server sent them", () => {
+    const reliability = {
+      level: "at_risk" as const,
+      label: "At risk",
+      reasons: [],
+      runs: 40,
+      time_lost: {
+        seconds: 754,
+        estimated: true,
+        runs: 10,
+        window_runs: 40,
+        share_pct: 3.1,
+        breakdown: null,
+        reason: null,
+      },
+    };
+    const cells = fleetCsv([dag({ reliability })])
+      .split("\r\n")[1]
+      .split(",");
+    expect(cells[FLEET_COLUMNS.indexOf("reliability")]).toBe("at_risk");
+    expect(cells[FLEET_COLUMNS.indexOf("time_lost_seconds")]).toBe("754");
   });
 
   it("only has the header for an empty fleet", () => {
