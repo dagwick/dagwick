@@ -4,28 +4,36 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] - 2026-12-06
-
-> **Check your roles before upgrading.** Dagwick now asks for the same DAG
-> permissions as Airflow itself: the Dagwick tab needs DAG Code and Task
-> Instances, score history also needs DAG Versions, run health also needs DAG
-> Runs, and the fleet page needs DAG Code, DAG Runs and Task Instances. Under the FAB
-> auth manager, a custom role with only plain DAG read no longer sees
-> Dagwick's tab or fleet page until those permissions are added. The default
-> SimpleAuthManager is not affected. Details under *Changed* below.
-
-### Removed
-
-- **The config-only theme files** (`themes/`). The Christmas and Halloween
-  themes are built into Dagwick (the **Themes** tab), so the separate
-  `[api] theme` JSON files were a second copy to keep up to date.
-- **The validation kit** (`scripts/fleet_review.py`, `docs/validation.md`),
-  written for the real-deployment review in #33, which is done. For a
-  one-off report use **Download CSV** on the fleet page, or the fleet API in
-  [docs/dashboards.md](docs/dashboards.md).
+## [0.5.0] - unreleased
 
 ### Added
 
+- **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
+  Run health next to the score and answers two questions: can I rely on this
+  DAG, and where do its runs lose time? From the top: the summary strip with
+  the reliability level (#169), the critical path of a typical run (#170) with
+  the time lost to retries and waiting on it (#168), and retry outcomes (#172).
+  Duration drift (#171) will take the slot beside retry outcomes. One request,
+  a skeleton while it loads, one line when there are no runs, the strip alone
+  before there are enough runs for the rest, and a note when the DAG is paused
+  (the reliability response's `window` adds `paused`). Shape and colour
+  together, never colour alone: an amber dot is a retry, a red square a
+  failure, a hatch is waiting. The columns stack on narrow screens. Never part
+  of the score.
+- **Reliability on the fleet page** (#176). Every DAG gets a **Reliability**
+  column (the level as a mark and a word, its reasons in the tooltip) and a
+  **Time lost (30 d)** column (retries, queue and scheduling in the tooltip).
+  New sorts, **Least reliable** and **Most time lost**, filter chips for
+  Unreliable, At risk and Reliable, and a summary line: "3 DAGs unreliable ·
+  7 at risk · 1h 42m lost to retries and queues in 30 days", linking the three
+  DAGs that lost the most. The level uses the DAG tab's rules on the same runs;
+  time lost is estimated from each DAG's newest 10 runs. At most five
+  read-only queries for the whole fleet, however many DAGs (0.25 to 0.45 s for
+  300 DAGs on SQLite). The fleet API adds `reliability` to each DAG, and the
+  CSV adds `reliability` and `time_lost_seconds` columns at the end. Same
+  permissions as before.
+- **Docs: [Run reliability](docs/reliability.md)** (#175): what every number
+  means, how it is worked out, the level's rules and settings, and the limits.
 - **Run reliability data and endpoint** (#167). `GET /dagwick/api/reliability?dag_id=…`
   returns the data the coming Run reliability panel (#165) is built on: the
   finished runs of the last 30 days (at most 500) with their task counts, every
@@ -54,6 +62,36 @@ All notable changes to this project are documented here. The format follows
   counts failed runs that recovered on the next run without a code change.
   Manual clears are not counted as retries; how they are told apart, and when
   they can't be, is in [docs/retry-outcomes.md](docs/retry-outcomes.md).
+
+### Changed
+
+- **Run health is replaced by Run reliability on the DAG tab** (#173). Its
+  failing tasks, flaky tasks, run strip and freshness line are covered by the
+  reliability level, the summary strip and retry outcomes. `/dagwick/api/health`
+  is unchanged and still gives the fleet page its success rates.
+
+## [0.4.0] - 2026-12-06
+
+> **Check your roles before upgrading.** Dagwick now asks for the same DAG
+> permissions as Airflow itself: the Dagwick tab needs DAG Code and Task
+> Instances, score history also needs DAG Versions, run health also needs DAG
+> Runs, and the fleet page needs DAG Code, DAG Runs and Task Instances. Under the FAB
+> auth manager, a custom role with only plain DAG read no longer sees
+> Dagwick's tab or fleet page until those permissions are added. The default
+> SimpleAuthManager is not affected. Details under *Changed* below.
+
+### Removed
+
+- **The config-only theme files** (`themes/`). The Christmas and Halloween
+  themes are built into Dagwick (the **Themes** tab), so the separate
+  `[api] theme` JSON files were a second copy to keep up to date.
+- **The validation kit** (`scripts/fleet_review.py`, `docs/validation.md`),
+  written for the real-deployment review in #33, which is done. For a
+  one-off report use **Download CSV** on the fleet page, or the fleet API in
+  [docs/dashboards.md](docs/dashboards.md).
+
+### Added
+
 - **The DAG tab shows where to look** (#102). Each check that needs work shows
   the line of the DAG file next to its message ("line 14"), the same place
   `dagwick check` reports. Score reports (the API and `dagwick check --json`)
