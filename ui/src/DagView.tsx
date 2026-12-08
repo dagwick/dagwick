@@ -5,7 +5,7 @@ import { BRAND, VERSION } from "./brand";
 import { CodeBlock, Empty, Loading, Mascot, ScoreRing, brandEyebrow } from "./components";
 import { checkDocsUrl } from "./checkDocs";
 import { canDispute, disputeUrl } from "./dispute";
-import { RunHealth } from "./RunHealth";
+import { ReliabilityView } from "./reliability/ReliabilityView";
 import { ScoreHistory } from "./ScoreHistory";
 import { SeasonEffects, SeasonGreeting } from "./SeasonEffects";
 import { type Thresholds, useThresholds } from "./grades";
@@ -176,7 +176,7 @@ function Report({ report }: { report: ScoreReport }) {
         ))}
       </section>
 
-      <RunHealth dagId={report.dag_id} />
+      <ReliabilityView dagId={report.dag_id} />
 
       <ScoreHistory dagId={report.dag_id} />
 

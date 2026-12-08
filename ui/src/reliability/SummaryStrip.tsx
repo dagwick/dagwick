@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { AirflowLink, runPath } from "../components";
 import type {
@@ -9,7 +9,7 @@ import type {
   ReliabilityWindow,
   TimeLost,
 } from "../types";
-import { formatDuration, middleTruncate } from "./parts";
+import { Tooltip, formatDuration, middleTruncate } from "./parts";
 
 /** The meter's steps, best first. "Not enough runs" lights none of them. */
 export const STEPS: { level: ReliabilityLevelName; label: string }[] = [
@@ -101,19 +101,6 @@ export function lastRunText(summary: ReliabilitySummary, window: ReliabilityWind
   return since === null ? "unknown" : `${span(since)} ago`;
 }
 
-/** Hover or focus shows the tooltip; screen readers get the same text through aria-describedby. */
-function WithTip({ tip, label, children }: { tip: ReactNode; label: string; children: ReactNode }) {
-  const id = `dagwick-rl-tip-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  return (
-    <span className="dagwick-rl-has-tip" tabIndex={0} aria-describedby={id} aria-label={label}>
-      {children}
-      <span className="dagwick-rl-tip" role="tooltip" id={id}>
-        {tip}
-      </span>
-    </span>
-  );
-}
-
 function Meter({ level }: { level: ReliabilityLevel }) {
   const why = level.level === "not_enough_runs" ? "Why no level?" : `Why ${level.label.toLowerCase()}?`;
   const tip = (
@@ -127,7 +114,7 @@ function Meter({ level }: { level: ReliabilityLevel }) {
   return (
     <div className="dagwick-rl-cell dagwick-rl-level">
       <span className="dagwick-rl-label">Reliability</span>
-      <WithTip tip={tip} label={`Reliability: ${level.label}`}>
+      <Tooltip tip={tip} label={`Reliability: ${level.label}`}>
         <span className={`dagwick-rl-level-text dagwick-rl--${TONE[level.level]}`}>{level.label}</span>
         <span className="dagwick-rl-meter" aria-hidden="true">
           {STEPS.map((s) => (
@@ -138,7 +125,7 @@ function Meter({ level }: { level: ReliabilityLevel }) {
             />
           ))}
         </span>
-      </WithTip>
+      </Tooltip>
     </div>
   );
 }
@@ -205,9 +192,9 @@ function Lost({ lost }: { lost: TimeLost | null | undefined }) {
       label={label}
       tone={tone}
       value={
-        <WithTip tip={tip} label={`${label}: ${value}`}>
+        <Tooltip tip={tip} label={`${label}: ${value}`}>
           {value}
-        </WithTip>
+        </Tooltip>
       }
     />
   );
@@ -218,7 +205,8 @@ function Lost({ lost }: { lost: TimeLost | null | undefined }) {
  * level as a three-step meter (its reasons in the tooltip), then success rate, retry
  * rate, time since the last failure, time lost to retries and queue (#168) and the last
  * run. Colour only where a value crosses a threshold, and never colour alone: the level
- * is always written out. Times are relative to when the response was made.
+ * is always written out. Times are relative to when the response was made. The panel's
+ * title is ReliabilityView's; this is only the strip.
  */
 export function SummaryStrip({
   level,
@@ -237,11 +225,7 @@ export function SummaryStrip({
   const retryWarn = summary.retry_rate !== null && summary.retry_rate >= level.thresholds.reliable_retry_rate;
   const failure = sinceLastFailure(summary, window, now);
   return (
-    <section className="dagwick-rl" aria-label="Run reliability">
-      <div className="dagwick-cp-head">
-        <span className="dagwick-side-title">Run reliability</span>
-        <span className="dagwick-muted">last {window.days} days · not part of the score</span>
-      </div>
+    <section className="dagwick-rl" aria-label="Summary">
       <div className="dagwick-rl-strip">
         <Meter level={level} />
         <Metric

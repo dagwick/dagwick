@@ -1,0 +1,217 @@
+# Run reliability
+
+The **Run reliability** panel on a DAG's Dagwick tab answers two questions the score
+can't: *can I rely on this DAG?* and *where do its runs lose time?* The score grades
+how a DAG is written; this panel reads how it has actually run. It is **never part
+of the score** and never changes the grade.
+
+It covers the finished runs of the **last 30 days** and has four parts, top to
+bottom:
+
+1. the [summary strip](#summary-strip), with the [reliability level](#reliability-level);
+2. the [critical path](#critical-path) of a typical run;
+3. [duration drift](#duration-drift) (not written yet);
+4. [retry outcomes](#retry-outcomes).
+
+The panel reads `GET /dagwick/api/reliability?dag_id=…`, with the same permissions
+as the old Run health panel: read on the DAG, plus DAG Runs and Task Instances. The
+fleet page shows each DAG's level and time lost too: see [The fleet page](#the-fleet-page).
+
+## What is read
+
+- **Runs:** the finished runs (`success` or `failed`) of the last 30 days, newest
+  first, at most **500**. Every number in the summary strip and the level comes from
+  these. When a DAG has more, the window says so (`truncated`) and the success count
+  shows a "+" ("490/500+").
+- **Tries:** every try of every task of the newest **60** of those runs, earlier
+  tries included (`task_instance_history` on Airflow 3.1 to 3.3, archived
+  `task_instance` rows on 3.4). The critical path, time lost and retry outcomes use
+  these. Reading every try of 500 runs would make a busy DAG slow; 60 is enough to
+  see a pattern.
+- **The task graph** of each DAG version those runs used, from the serialized DAG,
+  so a run is read against the tasks it really had. Runs whose version Airflow
+  didn't record use the latest graph.
+
+All of it in at most four read-only queries. Nothing is written and no DAG code
+runs.
+
+When the DAG is paused, a note under the title says so: the numbers cover the runs
+from before it was paused.
+
+## Reliability level
+
+One word for the whole DAG: **Reliable**, **At risk**, **Unreliable**, or **Not
+enough runs**. The first rule that matches wins:
+
+| Level | When |
+| --- | --- |
+| Not enough runs | fewer than **5** finished runs in the 30 days |
+| Unreliable | the last finished run failed, **or** under **90 %** of runs succeeded, **or** the data is stale (below) |
+| Reliable | at least **98 %** of runs succeeded, **and** under **2 %** of tasks retried, **and** no failed run in the last **7** days |
+| At risk | everything else |
+
+The level comes with its reasons, all the rules that matched ("The last run failed",
+"86.7% of runs succeeded (below 90%)"). For Reliable they are the rules it passed. The
+panel shows them in the meter's tooltip, and the API returns them as `reasons`, each
+a `code` (`last_run_failed`, `low_success_rate`, `stale`, `success_rate`,
+`retry_rate`, `recent_failure`, `not_enough_runs`) and a `text`.
+
+**Stale data** means the last success is older than two schedule intervals (an
+hourly DAG with no success for over 2 hours), or there was no success in the window
+and its first run is that old. The interval comes from the serialized timetable
+(cron, `timedelta` and the common Airflow 3 timetables). A DAG without a schedule
+(manual, asset-triggered) is never stale.
+
+### Change the thresholds
+
+Every number in the table is a setting. Set only the ones you want to change:
+
+```ini
+[dagwick]
+reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2, quiet_days:7, min_runs:5
+```
+
+or the environment variable `AIRFLOW__DAGWICK__RELIABILITY` with the same value.
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `reliable_success` | 98 | Reliable needs at least this success rate (%) |
+| `unreliable_success` | 90 | Unreliable below this success rate (%) |
+| `reliable_retry_rate` | 2 | Reliable needs a retry rate below this (%) |
+| `quiet_days` | 7 | Reliable needs no failed run in this many days |
+| `min_runs` | 5 | fewer finished runs than this: Not enough runs |
+
+The percentages take 0 to 100; `quiet_days` and `min_runs` take whole numbers from 1.
+An unknown name or an invalid value is logged and ignored, and that threshold keeps
+its default.
+
+For example, `reliability = reliable_success:99.5, quiet_days:14` asks more of a
+Reliable DAG and leaves the rest as they are.
+
+## Summary strip
+
+| Number | What it is |
+| --- | --- |
+| Reliability | the level, as a three-step meter (Reliable, At risk, Unreliable; none lit for Not enough runs), with its reasons in the tooltip |
+| Success rate | successful runs ÷ finished runs, with the count ("28/30") |
+| Retry rate | task instances that took more than one try ÷ task instances that finished, over the window's runs. Amber at or above `reliable_retry_rate`. |
+| Since last failure | time since the newest failed run ended, red when that is within `quiet_days`; "none in 30 days" when no run failed. |
+| Lost to retries + queue | the time lost, below. Amber above 5 % of the total run time. |
+| Last run | how long ago the newest run ended, with its state and a link to it. When the data is stale it says so instead: "Stale · last success 3 days ago, runs daily". |
+
+### Time lost
+
+Time a run spent not working: tries that failed and waited out their `retry_delay`
+before the try that counted, and tasks waiting to start. Airflow shows each try on
+its own but never adds this up.
+
+- **Retries:** for a task that retried, from its first try's start to its final
+  try's start: the failed tries' run time plus the `retry_delay` between them.
+- **Queue:** from `queued_dttm` to `start_date`, waiting for a worker.
+- **Scheduling:** from `scheduled_dttm` to `queued_dttm`, waiting for a pool slot
+  or for `max_active_tasks` / `max_active_tis_per_dag(run)`, which the scheduler
+  checks before it queues a try.
+
+**Only the critical path counts.** Waiting on a task off the path didn't delay the
+run, and counting parallel branches would add the same minutes twice. So time lost
+is the sum, over the runs, of the waiting and retries of the tasks on each run's own
+critical path. For a mapped task, only the instance that finished last counts: it
+is the one that held the run up.
+
+The total is measured on the newest 60 runs. When the window has more runs, it is
+scaled up to all of them and marked as an estimate (`~1h 05m`). The tooltip splits
+it into retries, queue and scheduling, names the task that lost the most, and gives
+its share of the total run time.
+
+## Critical path
+
+The chain of tasks that decided how long a run took. A long task isn't a problem
+when it runs beside a slower chain: making it faster saves nothing.
+
+**How it is found.** Take the task that finished last. Of its upstream tasks that
+had ended when it started, step to the one that finished last: it held this one up.
+Repeat until a task that nothing held up. Ties go to the task that ran longer. A
+mapped task is one bar, from its first instance's start to its last one's end.
+
+**The run shown** is a real run, so every bar links to a real task instance: the
+successful run of the last 7 days whose duration is closest to their median (the
+newest on a tie). When no run succeeded in 7 days, the same over all 30, and the
+subtitle says so.
+
+**What is drawn**, one bar per task, in start order:
+
+- on the critical path (in the text colour), or running in parallel (grey);
+- waiting to start (hatched, amber), a retried bar (an amber dot) and failed tries
+  (red);
+- a task on the path in at least **50 %** of successful runs is drawn as critical
+  even when this run took another way.
+
+Every critical task is drawn, plus the **3** longest tasks off the path; the others
+fold into one row ("+ 41 tasks in parallel"). Over **25** rows, the path folds by
+task group, then into runs of consecutive tasks.
+
+**Slack** is how much longer a task off the path could have taken before it delayed
+the run. It is zero on the path. Under the chart, one sentence about the longest
+task says whether speeding it up would help: "is 62 % of the run and on the critical
+path", "is the longest task but off the critical path: optimising it saves 0 s", or
+how often it is on the path.
+
+## Duration drift
+
+Not written yet (#171): this section will say whether the typical run is getting
+slower and which tasks caused it. Until then the API returns
+`"drift": {"reason": "not_implemented"}` and the panel leaves it out.
+
+## Retry outcomes
+
+Per task that retried in the newest 60 runs, whether its retries recovered it or
+ran out:
+
+- **Failing:** at least one instance used up its retries and failed.
+- **Flaky:** none failed, and it retried in at least **10 %** of the runs it ran in,
+  or at least **3** times.
+- **Occasional:** everything else.
+
+It also shows each task's retry overhead (the run time its retries added) and counts
+**flaky runs**: failed runs followed by a successful run of the same DAG version.
+Manual clears are not counted as retries. The full rules, and how clears are told
+apart on each Airflow version, are in [Retry outcomes](retry-outcomes.md).
+
+## The fleet page
+
+Each DAG on the fleet page has a **Reliability** and a **Time lost (30 d)** column,
+sorts by **Least reliable** and **Most time lost**, and filter chips (Unreliable, At
+risk, Reliable). A line above the list sums it up: "3 DAGs unreliable · 7 at risk ·
+1h 42m lost to retries and queues in 30 days", with the three DAGs that lost the most
+linked.
+
+- **The level is the DAG tab's**, from the same rules and the same counts (the newest
+  500 finished runs of the last 30 days).
+- **Time lost is estimated from each DAG's newest 10 runs**, not 60, and scaled to its
+  window, using its latest task graph. The tooltip says when a figure is an estimate.
+  It can differ a little from the DAG tab's, which reads more runs.
+- It takes at most five queries for the whole fleet, however many DAGs there are (four
+  on Airflow 3.4). On 300 DAGs with 30 to 60 runs each, that took 0.25 to 0.45 s on SQLite.
+- When reliability can't be read, the page shows the grades as before. The fleet API
+  adds a `reliability` key to each DAG: see
+  [Fleet data in a dashboard](dashboards.md).
+
+## Limits
+
+- **60 runs of detail.** The critical path, time lost and retry outcomes read the
+  tries of the newest 60 runs (10 on the fleet page). Older runs count only in the
+  level and the summary strip's rates.
+- **Queue times.** Some runs skip the scheduler's queue (`dag.test()`, some
+  executors) and record no `queued_dttm`. When fewer than half the tries have one,
+  time lost counts retries only and says "Queue times weren't recorded".
+- **Deferred tasks.** A deferred try's time on its trigger is not waiting, and its
+  wait before it first started is overwritten when it resumes, so its waiting is left
+  out. Its retries still count.
+- **Sensors in reschedule mode** keep the gaps between pokes by design: they never
+  count as lost time, and the chart draws them as gaps.
+- **Mapped tasks** are one bar and one row; in time lost only the instance that
+  finished last counts.
+- **Retry rate and clears.** The retry rate counts every task instance on its second
+  try or later, so a manual clear counts there; retry outcomes leaves clears out.
+- **Clock skew.** Workers and the scheduler have their own clocks; differences up to
+  a second are ignored.

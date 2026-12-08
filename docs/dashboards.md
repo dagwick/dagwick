@@ -49,7 +49,22 @@ The response looks like this (one entry per active DAG, up to 2,000;
       "issues": [
         {"id": "retries", "title": "Tasks retry on failure", "status": "fail", "gain": 15.0}
       ],
-      "health": {"runs": 12, "success_rate": 91.7}
+      "health": {"runs": 12, "success_rate": 91.7},
+      "reliability": {
+        "level": "at_risk",
+        "label": "At risk",
+        "reasons": [{"code": "recent_failure", "text": "1 failed run in the last 7 days"}],
+        "runs": 12,
+        "time_lost": {
+          "seconds": 754.0,
+          "estimated": true,
+          "runs": 10,
+          "window_runs": 12,
+          "share_pct": 3.1,
+          "breakdown": {"retries": 600.0, "queue": 120.0, "scheduling": 34.0},
+          "reason": null
+        }
+      }
     }
   ],
   "truncated": false
@@ -62,6 +77,13 @@ The response looks like this (one entry per active DAG, up to 2,000;
   whose date has passed. Those checks count again and are in `issues`.
 - `health` covers finished runs in the last 30 days. `success_rate` is a
   percentage, or `null` without runs.
+- `reliability` is the DAG's run reliability level over the same 30 days
+  (`reliable`, `at_risk`, `unreliable` or `not_enough_runs`) with its reasons,
+  and the time its runs lost to retries and waiting, in seconds. `time_lost` is
+  measured on the newest 10 runs and scaled to the window (`estimated: true`
+  when it was), and is `null` when the DAG's task graph couldn't be read. The
+  key is missing when reliability couldn't be read at all. See
+  [Run reliability](reliability.md) for the rules.
 - The response format may still change before 1.0. Check the changelog when
   you upgrade.
 

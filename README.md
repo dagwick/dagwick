@@ -78,15 +78,19 @@ like values written in the DAG file.
   parse time, deprecated Airflow imports, hard-coded secrets (the value is
   never shown), a `start_date` that moves on every parse, and sensors that
   hold a worker slot while they wait.
-- **Run health** next to the score: success rate, retries, typical run time
-  and its trend over the last 30 days, and whether the data is fresh (the last
-  success against the schedule, and missed runs). It never changes the score.
+- **Run reliability** next to the score: can you rely on this DAG
+  (Reliable, At risk or Unreliable, and why), its success and retry rates over
+  the last 30 days, the time its runs lose to retries and waiting, the critical
+  path of a typical run, and which retried tasks are flaky and which are
+  failing. The fleet page shows every DAG's level and time lost. It never
+  changes the score. See
+  [Run reliability](https://github.com/dagwick/dagwick/blob/main/docs/reliability.md).
 - **Score history:** the score of each of the last 20 versions of a DAG, and
   which checks started or stopped passing at each step.
 - **A fleet page** that grades all the DAGs you can see and shows the most
   common issues. **Download CSV** saves the DAGs shown (dag_id, owners, tags,
   score, grade, failing and warning checks, expired acks, runs and success
-  rate over 30 days). The file is built in your browser from what you are allowed to see.
+  rate over 30 days, reliability level and time lost). The file is built in your browser from what you are allowed to see.
   To put the same data in a dashboard, see
   [Fleet data in a dashboard](https://github.com/dagwick/dagwick/blob/main/docs/dashboards.md).
 - **`dagwick check`, `dagwick fix` and pre-commit hooks** to lint and fix DAG
@@ -237,7 +241,7 @@ that DAG's grade:
 | --- | --- |
 | Score on the DAG tab | DAG Code, Task Instances |
 | Score history | DAG Code, DAG Versions |
-| Run health | DAG Runs, Task Instances |
+| Run reliability | DAG Runs, Task Instances |
 | Fleet page | DAG Code, DAG Runs, Task Instances |
 
 Airflow's built-in roles normally include these; check any custom roles.

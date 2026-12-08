@@ -40,9 +40,13 @@
           },
           "required": ["latest", "older", "unknown"],
           "additionalProperties": false
+        },
+        "paused": {
+          "description": "Whether the DAG is paused now, for the panel's note; null when unknown.",
+          "type": ["boolean", "null"]
         }
       },
-      "required": ["days", "runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions"],
+      "required": ["days", "runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions", "paused"],
       "additionalProperties": false
     },
     "retries": {

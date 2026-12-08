@@ -122,39 +122,7 @@ html.dark .dagwick {
 .dagwick-btn:disabled { opacity: .6; cursor: progress; }
 .dagwick-btn:focus-visible, .dagwick-tab:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
 
-.dagwick-health { margin: 16px 0; }
-.dagwick-health-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.dagwick-health-head .dagwick-muted { font-size: 12px; }
-.dagwick-health .dagwick-cats { margin: 8px 0 0; }
-.dagwick-health-empty { margin: 6px 0 0; font-size: 13px; }
-.dagwick-health-fresh { margin: 6px 0 0; font-size: 13px; }
-.dagwick-health-fresh--pass { color: var(--dagwick-pass); }
-.dagwick-health-fresh--warn { color: var(--dagwick-warn); }
-.dagwick-health-fresh--fail { color: var(--dagwick-fail); font-weight: 600; }
-.dagwick-health-fresh--note { color: var(--dagwick-muted); }
-.dagwick-htile-value { font-size: 20px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.dagwick-htile-sub { font-size: 12px; margin-top: 2px; }
-.dagwick-htile--pass .dagwick-htile-value { color: var(--dagwick-pass); }
-.dagwick-htile--warn .dagwick-htile-value { color: var(--dagwick-warn); }
-.dagwick-htile--fail .dagwick-htile-value { color: var(--dagwick-fail); }
-.dagwick-failing { margin: 12px 0 0; font-size: 13px; }
-.dagwick-failing-streak { margin: 0 0 6px; color: var(--dagwick-fail); font-weight: 600; }
-.dagwick-failing-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.dagwick-failing-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.dagwick-failing-list code { font-weight: 600; overflow-wrap: anywhere; }
-.dagwick-failing-list a { text-decoration: underline; text-underline-offset: 2px; }
-.dagwick-flaky-title { margin: 0 0 6px; color: var(--dagwick-warn); font-weight: 600; }
-.dagwick-flaky-runs { margin: 6px 0 0; }
 .dagwick-health-low { color: var(--dagwick-fail); }
-.dagwick-verdict { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.45; color: var(--dagwick-text); background: var(--dagwick-surface); border-left: 4px solid var(--dagwick-border); }
-.dagwick-verdict strong { font-weight: 700; }
-.dagwick-verdict code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--dagwick-bg); border: 1px solid var(--dagwick-border); }
-.dagwick-verdict--pass { background: var(--dagwick-pass-bg); border-left-color: var(--dagwick-pass); }
-.dagwick-verdict--pass strong { color: var(--dagwick-pass); }
-.dagwick-verdict--warn { background: var(--dagwick-warn-bg); border-left-color: var(--dagwick-warn); }
-.dagwick-verdict--warn strong { color: var(--dagwick-warn); }
-.dagwick-verdict--fail { background: var(--dagwick-fail-bg); border-left-color: var(--dagwick-fail); }
-.dagwick-verdict--fail strong { color: var(--dagwick-fail); }
 /* Run reliability: critical path (#170). Rows are links (keyboard, click to the task
    instance); bars are SVG in % units, so dots stay round at any width. Critical bars use
    the text colour (dark in light mode, light in dark mode), the rest a neutral grey. */
@@ -193,8 +161,6 @@ html.dark .dagwick {
 .dagwick-cp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11px; color: var(--dagwick-muted); }
 .dagwick-cp-legend li { display: flex; align-items: center; gap: 5px; }
 .dagwick-swatch { flex: none; }
-.dagwick-ro-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.dagwick-ro-head .dagwick-muted { font-size: 12px; }
 .dagwick-ro-empty { margin: 6px 0 0; font-size: 13px; color: var(--dagwick-pass); }
 .dagwick-ro-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
 .dagwick-ro-table th { padding: 4px 8px; text-align: left; font-size: 11px; font-weight: 500; color: var(--dagwick-muted); border-bottom: 1px solid var(--dagwick-border); }
@@ -203,8 +169,9 @@ html.dark .dagwick {
 .dagwick-ro-task a:hover, .dagwick-ro-task a:focus-visible { text-decoration: underline; color: var(--dagwick-accent-text); }
 .dagwick-ro-marks { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
 .dagwick-ro-more-marks { font-size: 11px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }
-.dagwick-ro-mark--recovered { fill: var(--dagwick-warn); }
-.dagwick-ro-mark--exhausted { fill: var(--dagwick-fail); }
+.dagwick-mark { flex: none; display: block; }
+.dagwick-mark--retry { fill: var(--dagwick-warn); }
+.dagwick-mark--fail { fill: var(--dagwick-fail); }
 .dagwick-ro-tag { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1.5; padding: 0 7px; border-radius: 999px; }
 .dagwick-ro-tag--failing { color: var(--dagwick-fail); background: var(--dagwick-fail-bg); }
 .dagwick-ro-tag--flaky { color: var(--dagwick-warn); background: var(--dagwick-warn-bg); }
@@ -218,6 +185,29 @@ html.dark .dagwick {
 .dagwick-ro-more:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
 .dagwick-ro-footer { margin: 8px 0 0; font-size: 12px; color: var(--dagwick-muted); }
 @media (prefers-reduced-motion: reduce) { .dagwick-cp-caret { transition: none; } }
+/* Run reliability panel (#173): the summary strip, then critical path (about 55 %)
+   beside duration drift (about 45 %), then retry outcomes across the width. A section
+   without data is left out and the others close up; below 900 px the columns stack. */
+.dagwick-rv { margin: 16px 0; display: grid; gap: 12px; }
+.dagwick-rv-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dagwick-rv-name { margin: 0; font-size: 14px; font-weight: 700; }
+.dagwick-rv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.dagwick-rv-title { margin: 0; font-size: 13px; font-weight: 600; }
+.dagwick-rv-sub { font-size: 12px; color: var(--dagwick-muted); }
+.dagwick-rv-line { margin: 0; font-size: 13px; color: var(--dagwick-muted); }
+.dagwick-rv-paused { margin: 0; padding: 6px 12px; border-radius: 10px; font-size: 13px; color: var(--dagwick-muted); background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-rv-cols { display: grid; grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); gap: 12px; }
+.dagwick-rv-cols > :only-child { grid-column: 1 / -1; }
+.dagwick-rv-card { min-width: 0; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
+.dagwick-rv .dagwick-rl, .dagwick-rv-card > section { margin: 0; }
+.dagwick-num { font-variant-numeric: tabular-nums; }
+.dagwick-rv-skel { border-radius: 12px; background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); animation: dagwick-rv-pulse 1.6s ease-in-out infinite; }
+.dagwick-rv-skel--strip { height: 76px; }
+.dagwick-rv-skel--chart { height: 240px; }
+.dagwick-rv-skel--table { height: 150px; }
+@keyframes dagwick-rv-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .dagwick-rv-skel { animation: none; } }
+@container dagwick (max-width: 900px) { .dagwick-rv-cols { grid-template-columns: minmax(0, 1fr); } }
 /* Run reliability: summary strip (#169). Cells wrap to a second row at narrow widths; the
    meter's lit step and the level text share one status colour, the others are dimmed. */
 .dagwick-rl { margin: 16px 0; }
@@ -247,18 +237,7 @@ html.dark .dagwick {
 .dagwick-rl-run:hover { text-decoration: underline; }
 .dagwick-rl-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; border-radius: 4px; }
 .dagwick-rl-state { font-weight: 700; }
-@media (max-width: 640px) { .dagwick-rl-last { margin-left: 0; padding-left: 0; border-left: 0; } }
-.dagwick-strip-wrap { margin: 10px 0 0; }
-/* One square per run, oldest first. Failed runs are also taller, so the state is not colour alone. */
-.dagwick-strip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px; list-style: none; margin: 0; padding: 0; }
-.dagwick-strip li { display: flex; }
-.dagwick-run { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--dagwick-border); }
-.dagwick-run--success { background: var(--dagwick-pass); }
-.dagwick-run--failed { height: 16px; background: var(--dagwick-fail); }
-.dagwick-run--flaky { background: repeating-linear-gradient(45deg, var(--dagwick-fail) 0 2px, var(--dagwick-warn) 2px 4px); }
-.dagwick-run:hover { opacity: .75; }
-.dagwick-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
-.dagwick-strip-ends { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-top: 4px; }
+@container dagwick (max-width: 640px) { .dagwick-rl-last { margin-left: 0; padding-left: 0; border-left: 0; } }
 /* Equal columns: every card has the same width at any size; a short last row keeps that width. */
 .dagwick-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
 .dagwick-cat { min-width: 0; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
@@ -540,6 +519,43 @@ html.dark .dagwick {
 .dagwick-common-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 6px; }
 .dagwick-common-head .dagwick-muted { font-variant-numeric: tabular-nums; }
 
+/* Fleet run reliability (#176): never part of the grade. Fixed columns so the header lines up with the rows. */
+.dagwick-frv {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px;
+  margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--dagwick-border); border-radius: 16px; background: var(--dagwick-bg);
+}
+.dagwick-frv-text { min-width: 0; }
+.dagwick-frv-line { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dagwick-frv-title { font-weight: 700; margin-right: 6px; }
+.dagwick-frv-top { margin: 4px 0 0; font-size: 13px; }
+.dagwick-frv-dag { color: var(--dagwick-accent); font-weight: 600; text-decoration: none; }
+.dagwick-frv-dag:hover { text-decoration: underline; }
+.dagwick-frv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dagwick-frv-chip {
+  font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px;
+  cursor: pointer; color: var(--dagwick-text); background: var(--dagwick-bg); border: 1px solid var(--dagwick-border);
+}
+.dagwick-frv-chip:hover:not(:disabled) { background: var(--dagwick-surface); }
+.dagwick-frv-chip.is-active { background: var(--dagwick-surface); border-color: var(--dagwick-accent); }
+.dagwick-frv-chip:disabled { opacity: .5; cursor: default; }
+.dagwick-frv-chip:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-lmark { flex: none; display: block; }
+.dagwick-lmark--reliable { fill: var(--dagwick-pass); }
+.dagwick-lmark--at_risk { fill: var(--dagwick-warn); }
+.dagwick-lmark--unreliable { fill: var(--dagwick-fail); }
+.dagwick-lmark--not_enough_runs { stroke: var(--dagwick-muted); }
+.dagwick-list--rv .dagwick-row,
+.dagwick-rows-head { grid-template-columns: 46px minmax(0, 1fr) 120px 96px 26px 10px; }
+.dagwick-rows-head {
+  display: grid; gap: 14px; padding: 8px 16px 8px 13px; border-left: 3px solid transparent; border-bottom: 1px solid var(--dagwick-border);
+  font-size: 11.5px; font-weight: 600; color: var(--dagwick-muted); white-space: nowrap;
+}
+.dagwick-rows-head > :nth-child(4), .dagwick-row-lost { text-align: right; }
+.dagwick-row-rv { display: contents; }
+.dagwick-row-level { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.dagwick-row-lost { font-size: 13px; white-space: nowrap; }
+.dagwick-row-lost-unit { display: none; }
+
 @container dagwick (max-width: 1100px) {
   .dagwick-fleet-grid { grid-template-columns: minmax(0, 1fr); }
   .dagwick-side { position: static; order: -1; }
@@ -548,8 +564,14 @@ html.dark .dagwick {
   .dagwick-grades { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dagwick-gcard { grid-template-columns: 1fr; justify-items: start; }
   .dagwick-side { order: 0; }
-  .dagwick-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .dagwick-row, .dagwick-list--rv .dagwick-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .dagwick-row-go { display: none; }
+  /* No room for columns: the reliability cells become a line under the DAG's name. */
+  .dagwick-rows-head { display: none; }
+  .dagwick-row-rv { display: flex; align-items: center; gap: 12px; grid-column: 2 / -1; grid-row: 2; }
+  .dagwick-list--rv .dagwick-row { row-gap: 6px; }
+  .dagwick-row-lost { text-align: left; }
+  .dagwick-row-lost-unit { display: inline; }
 }
 
 /* Seasonal moods: decoration only, behind the hero content */
