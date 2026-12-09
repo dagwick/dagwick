@@ -68,7 +68,7 @@ describe("the drift chart", () => {
 
   it("heads with the typical run before and now, the change and when it started", () => {
     expect(text(html)).toContain("37s → 1m 44s");
-    expect(html).toContain('dagwick-dd-pct dagwick-num dagwick-dd-pct--slower">+181 %<');
+    expect(html).toContain('dagwick-drift-pct dagwick-num dagwick-drift-pct--slower">+181 %<');
     expect(text(html)).toContain("slower since 27 Nov");
   });
 
@@ -77,9 +77,9 @@ describe("the drift chart", () => {
   });
 
   it("draws slower rows to the right of zero, waiting hatched, with signed values", () => {
-    expect(html.match(/class="dagwick-dd-row"/g)).toHaveLength(2);
-    expect(html).toMatch(/<rect x="50" [^>]*class="dagwick-dd-bar dagwick-dd-bar--slower"/);
-    expect(html).toMatch(/class="dagwick-dd-bar dagwick-dd-bar--waiting" fill="url\(#dagwick-dd-hatch-/);
+    expect(html.match(/class="dagwick-drift-row"/g)).toHaveLength(2);
+    expect(html).toMatch(/<rect x="50" [^>]*class="dagwick-drift-bar dagwick-drift-bar--slower"/);
+    expect(html).toMatch(/class="dagwick-drift-bar dagwick-drift-bar--waiting" fill="url\(#dagwick-drift-hatch-/);
     expect(html).toContain(">+55s<");
     expect(html).toContain(">+12s<");
   });
@@ -91,22 +91,22 @@ describe("the drift chart", () => {
 
   it("draws a speed-up to the left of zero, in green", () => {
     const fast = draw(S.speedup);
-    expect(fast).toMatch(/<rect x="0" y="1.5" width="50" [^>]*dagwick-dd-bar--faster/);
-    expect(fast).toMatch(/<rect x="33.33\d*" y="1.5" width="16.66\d*" [^>]*dagwick-dd-bar--faster/);
-    expect(fast).toContain('dagwick-dd-value dagwick-num dagwick-dd-value--faster">−1m 00s<');
-    expect(fast).toContain("dagwick-dd-pct--faster");
+    expect(fast).toMatch(/<rect x="0" y="1.5" width="50" [^>]*dagwick-drift-bar--faster/);
+    expect(fast).toMatch(/<rect x="33.33\d*" y="1.5" width="16.66\d*" [^>]*dagwick-drift-bar--faster/);
+    expect(fast).toContain('dagwick-drift-value dagwick-num dagwick-drift-value--faster">−1m 00s<');
+    expect(fast).toContain("dagwick-drift-pct--faster");
     expect(text(fast)).toContain("faster since 27 Nov");
   });
 
   it("sums the rest into one grey row", () => {
     const spread = draw(S.spread);
-    expect(spread.match(/class="dagwick-dd-row"/g)).toHaveLength(4);
-    expect(spread).toContain("dagwick-dd-bar--rest");
+    expect(spread.match(/class="dagwick-drift-row"/g)).toHaveLength(4);
+    expect(spread).toContain("dagwick-drift-bar--rest");
     expect(text(spread)).toContain("No single task: the slowdown is spread across 5 tasks.");
   });
 
   it("says which periods it compares", () => {
-    expect(html).toContain('<p class="dagwick-dd-foot">typical run · prior 3 weeks → last 7 days</p>');
+    expect(html).toContain('<p class="dagwick-drift-foot">typical run · prior 3 weeks → last 7 days</p>');
     expect(draw(S.busy)).toContain("typical run · older 4 runs → newer 3 runs");
   });
 
@@ -117,20 +117,20 @@ describe("the drift chart", () => {
   });
 
   it("makes task rows buttons only when it can highlight them", () => {
-    expect(html).not.toContain("dagwick-dd-pick");
+    expect(html).not.toContain("dagwick-drift-pick");
     const picking = draw(S.regressed, "transform", () => {});
-    expect(picking).toContain('class="dagwick-dd-row dagwick-dd-row--selected"');
+    expect(picking).toContain('class="dagwick-drift-row dagwick-drift-row--selected"');
     expect(picking).toContain('aria-pressed="true"');
-    expect(picking.match(/dagwick-dd-pick/g)).toHaveLength(1); // waiting is no task
+    expect(picking.match(/dagwick-drift-pick/g)).toHaveLength(1); // waiting is no task
   });
 });
 
 describe("the other states", () => {
   it("says Stable in one green line", () => {
     expect(draw(S.stable)).toContain(
-      '<p class="dagwick-dd-stable">Stable · typical run 2m 00s, ±3 % vs the prior 3 weeks</p>',
+      '<p class="dagwick-drift-stable">Stable · typical run 2m 00s, ±3 % vs the prior 3 weeks</p>',
     );
-    expect(draw(S.stable)).not.toContain("dagwick-dd-chart");
+    expect(draw(S.stable)).not.toContain("dagwick-drift-chart");
   });
 
   it("says when there aren't enough runs to compare", () => {

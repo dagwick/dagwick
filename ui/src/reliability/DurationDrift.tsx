@@ -93,22 +93,22 @@ function Row({
   const x = row.seconds < 0 ? half - width : half;
   const tone =
     row.kind === "waiting"
-      ? "dagwick-dd-bar--waiting"
+      ? "dagwick-drift-bar--waiting"
       : row.kind === "others" || row.kind === "unattributed"
-        ? "dagwick-dd-bar--rest"
+        ? "dagwick-drift-bar--rest"
         : row.seconds < 0
-          ? "dagwick-dd-bar--faster"
-          : "dagwick-dd-bar--slower";
+          ? "dagwick-drift-bar--faster"
+          : "dagwick-drift-bar--slower";
   const facts = rowFacts(row, prior, recent);
   const taskId = row.kind === "task" || row.kind === "retries" ? row.task_id : null;
   const isSelected = taskId !== null && taskId === selected;
-  const name = <span className="dagwick-dd-name">{withCode(rowLabel(row))}</span>;
+  const name = <span className="dagwick-drift-name">{withCode(rowLabel(row))}</span>;
   return (
-    <div className={`dagwick-dd-row${isSelected ? " dagwick-dd-row--selected" : ""}`}>
+    <div className={`dagwick-drift-row${isSelected ? " dagwick-drift-row--selected" : ""}`}>
       {taskId && onSelect ? (
         <button
           type="button"
-          className="dagwick-dd-pick"
+          className="dagwick-drift-pick"
           aria-pressed={isSelected}
           title={`Highlight ${taskId} in the critical path`}
           onClick={() => onSelect(isSelected ? null : taskId)}
@@ -119,20 +119,20 @@ function Row({
         name
       )}
       <Tooltip label={`${plain(row)}: ${facts.join(", ")}`} tip={facts.map((f) => <span key={f}>{f}</span>)}>
-        <svg className="dagwick-dd-track" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">
-          <line x1={half} x2={half} y1="0" y2="10" className="dagwick-dd-zero" />
+        <svg className="dagwick-drift-track" viewBox="0 0 100 10" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+          <line x1={half} x2={half} y1="0" y2="10" className="dagwick-drift-zero" />
           <rect
             x={x}
             y="1.5"
             width={Math.max(width, 0.6)}
             height="7"
             rx="1"
-            className={`dagwick-dd-bar ${tone}`}
+            className={`dagwick-drift-bar ${tone}`}
             fill={row.kind === "waiting" ? `url(#${hatch})` : undefined}
           />
         </svg>
       </Tooltip>
-      <span className={`dagwick-dd-value dagwick-num${row.seconds < 0 ? " dagwick-dd-value--faster" : ""}`}>
+      <span className={`dagwick-drift-value dagwick-num${row.seconds < 0 ? " dagwick-drift-value--faster" : ""}`}>
         {signedDuration(row.seconds)}
       </span>
     </div>
@@ -188,13 +188,13 @@ export function DurationDrift({
   onSelect?: (taskId: string | null) => void;
   selected?: string | null;
 }) {
-  const hatch = svgId(useId(), "dd-hatch");
+  const hatch = svgId(useId(), "drift-hatch");
   if (!hasDrift(data)) return null;
   const p = data.periods;
   const head = <SectionHead title="Duration drift" subtitle="what changed the typical run" />;
   if (data.reason || !p || data.change_seconds === null) {
     return (
-      <section className="dagwick-dd" aria-label="Duration drift">
+      <section className="dagwick-drift" aria-label="Duration drift">
         {head}
         <p className="dagwick-rv-line">Not enough runs to compare yet</p>
       </section>
@@ -204,9 +204,9 @@ export function DurationDrift({
   if (data.stable) {
     const pct = Math.abs(Math.round(data.change_pct ?? 0));
     return (
-      <section className="dagwick-dd" aria-label="Duration drift">
+      <section className="dagwick-drift" aria-label="Duration drift">
         {head}
-        <p className="dagwick-dd-stable">
+        <p className="dagwick-drift-stable">
           Stable · typical run {formatDuration(p.recent.typical_seconds)}, ±{pct} % vs the{" "}
           {p.kind === "days" ? period.split(" → ")[0] : `older ${p.prior.runs} runs`}
         </p>
@@ -216,17 +216,17 @@ export function DurationDrift({
   const scale = Math.max(...data.rows.map((r) => Math.abs(r.seconds)), 0);
   const word = data.change_seconds > 0 ? "slower" : "faster";
   return (
-    <section className="dagwick-dd" aria-label="Duration drift">
+    <section className="dagwick-drift" aria-label="Duration drift">
       {head}
-      <p className="dagwick-dd-change">
+      <p className="dagwick-drift-change">
         <span className="dagwick-num">
           {formatDuration(p.prior.typical_seconds)} → <strong>{formatDuration(p.recent.typical_seconds)}</strong>
         </span>
         {data.change_pct !== null && (
-          <span className={`dagwick-dd-pct dagwick-num dagwick-dd-pct--${word}`}>{signedPct(data.change_pct)}</span>
+          <span className={`dagwick-drift-pct dagwick-num dagwick-drift-pct--${word}`}>{signedPct(data.change_pct)}</span>
         )}
         {data.change_point && (
-          <span className="dagwick-dd-since">
+          <span className="dagwick-drift-since">
             {word} since {shortDate(data.change_point.date)}
           </span>
         )}
@@ -237,7 +237,7 @@ export function DurationDrift({
           <QueueHatch id={hatch} />
         </defs>
       </svg>
-      <div className="dagwick-dd-chart" role="group" aria-label={driftSummary(data)}>
+      <div className="dagwick-drift-chart" role="group" aria-label={driftSummary(data)}>
         {data.rows.map((row) => (
           <Row
             key={`${row.kind}/${row.task_id ?? ""}`}
@@ -251,7 +251,7 @@ export function DurationDrift({
           />
         ))}
       </div>
-      <p className="dagwick-dd-foot">typical run · {period}</p>
+      <p className="dagwick-drift-foot">typical run · {period}</p>
       <RowTable data={data} />
     </section>
   );
