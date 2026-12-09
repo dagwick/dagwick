@@ -179,9 +179,9 @@ apart on each Airflow version, are in [Retry outcomes](retry-outcomes.md).
 
 ## The fleet page
 
-Each DAG on the fleet page has a **Reliability** and a **Time lost (30 d)** column,
-sorts by **Least reliable** and **Most time lost**, and filter chips (Unreliable, At
-risk, Reliable). A line above the list sums it up: "3 DAGs unreliable · 7 at risk ·
+The fleet page gives each DAG a **Reliability** and a **Time lost (30 d)** column,
+adds **Least reliable** and **Most time lost** to the Sort menu, and has filter chips
+(Unreliable, At risk, Reliable). A line above the list sums it up: "3 DAGs unreliable · 7 at risk ·
 1h 42m lost to retries and queues in 30 days", with the three DAGs that lost the most
 linked.
 

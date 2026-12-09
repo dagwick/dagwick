@@ -1,28 +1,39 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
-import { type Option, navIndex, typeAhead } from "./scope";
+import { navIndex, typeAhead } from "./scope";
 
 const TYPE_AHEAD_MS = 700;
+
+/** One choice: `name` is the value, `label` (default: the name) is what it reads. */
+export interface DropdownOption {
+  name: string;
+  label?: string;
+  count?: number;
+}
 
 /**
  * A dropdown that looks like the native one when closed, with a styled list when open.
  * Keyboard: Enter/Space/↓ opens, ↑/↓ Home End PgUp PgDn move, letters jump to a match,
- * Enter picks, Esc closes. The first row ("All …") clears the filter, and so does
- * the × shown in the box while a value is picked.
+ * Enter picks, Esc closes. With `all` it is a filter: the first row ("All …") clears it,
+ * and so does the × shown in the box while a value is picked. Without `all` one option
+ * is always picked (a sort), and `prefix` names it in the box ("Sort: Needs care").
  */
 export function Dropdown({
   label,
   all,
   empty,
+  prefix,
   options,
   value,
   onChange,
 }: {
   label: string;
-  all: string;
+  all?: string;
   /** Shown, greyed out, when there is nothing to pick (the filter stays in place). */
-  empty: string;
-  options: Option[];
+  empty?: string;
+  /** Shown before the value in the box, for sighted users; `label` already names it for screen readers. */
+  prefix?: string;
+  options: DropdownOption[];
   value?: string;
   onChange: (value: string | undefined) => void;
 }) {
@@ -34,11 +45,17 @@ export function Dropdown({
   const list = useRef<HTMLUListElement>(null);
   const typed = useRef({ text: "", at: 0 });
 
+  const filter = all !== undefined;
   // Keep the current value listed even if it matches nothing (an old link).
-  const known = value && !options.some((o) => o.name === value) ? [{ name: value, count: 0 }, ...options] : options;
-  const rows = [{ name: "", label: all, count: undefined as number | undefined }, ...known.map((o) => ({ ...o, label: o.name }))];
+  const known =
+    filter && value && !options.some((o) => o.name === value) ? [{ name: value, count: 0 }, ...options] : options;
+  const rows = [
+    ...(filter ? [{ name: "", label: all, count: undefined }] : []),
+    ...known.map((o) => ({ ...o, label: o.label ?? o.name })),
+  ];
   const selected = Math.max(0, rows.findIndex((r) => r.name === (value ?? "")));
-  const nothing = rows.length === 1;
+  const nothing = rows.length === (filter ? 1 : 0);
+  const set = filter && Boolean(value);
 
   const show = () => {
     setActive(selected);
@@ -105,7 +122,7 @@ export function Dropdown({
         ref={button}
         id={`${id}-button`}
         type="button"
-        className={`dagwick-select${value ? " is-set" : ""}`}
+        className={`dagwick-select${set ? " is-set" : ""}`}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-labelledby={`${id}-label ${id}-button`}
@@ -113,9 +130,16 @@ export function Dropdown({
         onClick={() => (open ? close() : show())}
         onKeyDown={onButtonKey}
       >
-        <span className="dagwick-dd-value">{value ?? (nothing ? empty : all)}</span>
+        <span className="dagwick-dd-value">
+          {prefix && (
+            <span className="dagwick-dd-prefix" aria-hidden="true">
+              {prefix}:{" "}
+            </span>
+          )}
+          {value ? rows[selected].label : nothing ? empty : all}
+        </span>
       </button>
-      {value && (
+      {set && (
         <button
           type="button"
           className="dagwick-dd-clear"
@@ -160,7 +184,7 @@ export function Dropdown({
               <span className="dagwick-dd-name">{r.label}</span>
               {r.count !== undefined && <span className="dagwick-dd-count">{r.count}</span>}
             </li>,
-            i === 0 && rows.length > 1 && <li key="__sep" className="dagwick-dd-sep" role="presentation" />,
+            filter && i === 0 && rows.length > 1 && <li key="__sep" className="dagwick-dd-sep" role="presentation" />,
           ])}
         </ul>
       )}

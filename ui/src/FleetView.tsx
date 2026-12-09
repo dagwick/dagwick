@@ -51,6 +51,9 @@ const SORTS = [
 type Sort = (typeof SORTS)[number]["id"];
 /** The reliability sorts only make sense when the server sent reliability. */
 const RELIABILITY_SORTS: Sort[] = ["reliability", "lost"];
+/** The Sort menu's choices. */
+export const sortOptions = (hasReliability: boolean) =>
+  SORTS.filter((s) => hasReliability || !RELIABILITY_SORTS.includes(s.id)).map((s) => ({ name: s.id, label: s.label }));
 const BY: Record<Sort, (a: FleetDag, b: FleetDag) => number> = {
   worst: (a, b) => a.score - b.score,
   best: (a, b) => b.score - a.score,
@@ -111,7 +114,7 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
   const reliability = useMemo(() => summarise(dags), [dags]);
   // Older servers, or a reliability read that failed: the page looks as it did before.
   const hasReliability = reliability.known > 0;
-  const sorts = hasReliability ? SORTS : SORTS.filter((s) => !RELIABILITY_SORTS.includes(s.id));
+  const sorts = sortOptions(hasReliability);
 
   const avg = dags.reduce((s, d) => s + d.score, 0) / dags.length;
   const thresholds = useThresholds();
@@ -261,19 +264,13 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
               value={scope.tag}
               onChange={(tag) => setScope({ ...scope, tag })}
             />
-            <div className="dagwick-seg" role="radiogroup" aria-label="Sort">
-              {sorts.map((s) => (
-                <button
-                  key={s.id}
-                  role="radio"
-                  aria-checked={sort === s.id}
-                  className={sort === s.id ? "is-active" : ""}
-                  onClick={() => setSort(s.id)}
-                >
-                  {s.label}
-                </button>
-              ))}
-            </div>
+            <Dropdown
+              label="Sort"
+              prefix="Sort"
+              options={sorts}
+              value={sort}
+              onChange={(s) => s && setSort(s as Sort)}
+            />
             <button
               className="dagwick-btn dagwick-csv"
               onClick={() => download(csvFileName(), fleetCsv(rows))}
@@ -402,9 +399,9 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
           </div>
         </aside>
         <footer className="dagwick-foot dagwick-muted">
-          {truncated ? `Showing the first ${fleet.length} DAGs. ` : ""}Grades come from each DAG's latest version, plus
-          recent runs for the sensor and late-run checks. Success rates, reliability and time lost are shown for context
-          and don't change the grade. · {BRAND} {VERSION}
+          {truncated ? `Showing the first ${fleet.length} DAGs. ` : ""}Grades are based on each DAG's latest version
+          (and recent runs, for the sensor and late-run checks). Success rates, reliability and time lost aren't graded.
+          · {BRAND} {VERSION}
         </footer>
       </div>
     </>

@@ -423,6 +423,7 @@ html.dark .dagwick {
 }
 .dagwick-dd > .dagwick-select { width: 100%; text-align: left; }
 .dagwick-dd-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dagwick-dd-prefix { color: var(--dagwick-muted); }
 .dagwick-dd > .dagwick-select.is-set { background-image: none; }
 .dagwick-dd-clear {
   position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center;
@@ -457,7 +458,7 @@ html.dark .dagwick {
 .dagwick-fleet-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 .dagwick-fleet-grid > .dagwick-foot { grid-column: 1; margin-top: 0; }
 .dagwick-toolbar { display: flex; gap: 10px; align-items: center; padding: 10px; border-bottom: 1px solid var(--dagwick-border); background: var(--dagwick-surface); flex-wrap: wrap; }
-.dagwick-search-wrap { position: relative; flex: 0 0 260px; width: 260px; color: var(--dagwick-muted); }
+.dagwick-search-wrap { position: relative; flex: 1 1 160px; max-width: 260px; color: var(--dagwick-muted); }
 .dagwick-search-wrap svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .dagwick-search {
   width: 100%; font: inherit; font-size: 14px; padding: 7px 12px 7px 34px; border-radius: 8px;
@@ -465,11 +466,7 @@ html.dark .dagwick {
 }
 .dagwick-search:focus { border-color: var(--dagwick-accent); }
 /* After the base rule above, so it wins at narrow widths. */
-@container dagwick (max-width: 720px) { .dagwick-search-wrap { flex: 1 1 100%; width: 100%; } }
-.dagwick-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--dagwick-bg); border: 1px solid var(--dagwick-border); }
-.dagwick-seg button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 0; cursor: pointer; background: transparent; color: var(--dagwick-muted); }
-.dagwick-seg button.is-active { background: var(--dagwick-surface); color: var(--dagwick-text); box-shadow: 0 1px 2px var(--dagwick-shadow); }
-.dagwick-seg button:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+@container dagwick (max-width: 720px) { .dagwick-search-wrap { flex: 1 1 100%; max-width: none; } }
 .dagwick-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; border-bottom: 1px solid var(--dagwick-border); }
 .dagwick-fchip {
   font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; cursor: pointer;
