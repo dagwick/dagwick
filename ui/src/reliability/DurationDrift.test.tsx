@@ -22,7 +22,8 @@ import path5 from "./fixtures/critical-path-5.json";
 const S = fixtures as unknown as Record<string, Section>;
 const draw = (data: Section, selected: string | null = null, onSelect?: (t: string | null) => void) =>
   renderToStaticMarkup(<DurationDrift data={data} selected={selected} onSelect={onSelect} />);
-const text = (html: string) => html.replace(/<[^>]*>/g, "");
+/** The text between the tags, for comparing what a reader sees. Static markup from React: not a sanitiser. */
+const text = (html: string) => html.split(/<[^>]*>/).join("");
 
 describe("formatting", () => {
   it("signs durations and percentages with a real minus", () => {
