@@ -17,6 +17,11 @@ The panel reads `GET /dagwick/api/reliability?dag_id=…`, with the same permiss
 as the old Run health panel: read on the DAG, plus DAG Runs and Task Instances. The
 fleet page shows each DAG's level and time lost too: see [The fleet page](#the-fleet-page).
 
+To see every section with real runs that misbehave, start the sandbox from a clone
+of this repository (`./dev/run.sh`) and unpause `demo_reliability`: it runs every
+three minutes and has a flaky task, a failing one, one that slows down, a long task
+off the critical path and two tasks queueing on a one-slot pool.
+
 ## What is read
 
 - **Runs:** the finished runs (`success` or `failed`) of the last 30 days, newest

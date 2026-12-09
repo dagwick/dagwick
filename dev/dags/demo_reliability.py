@@ -120,7 +120,7 @@ with DAG(
     def build_report() -> None:
         """The longest single task, but beside the main chain with time to spare: off
         the critical path."""
-        _work(15)
+        _work(20)
 
     @task
     def publish() -> None:

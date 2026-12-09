@@ -14,7 +14,7 @@ endpoint does (``read_reliability``, read-only) and writes them to FIXTURE with 
 and DAG versions anonymised (``run_01``, ``v1``: oldest first). Times are kept: they are
 what the sections measure. ``expect`` summarises the fixture with the default
 thresholds and writes EXPECTED, which ``tests/test_reliability_golden.py`` compares
-with. ``load`` reads the fixture back as ``Records``.
+with and the UI's panel tests draw. ``load`` reads the fixture back as ``Records``.
 """
 
 from __future__ import annotations
@@ -27,9 +27,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-GOLDEN = Path(__file__).resolve().parents[1] / "tests" / "golden"
-FIXTURE = GOLDEN / "reliability_demo.json"
-EXPECTED = GOLDEN / "reliability_demo.expected.json"
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / "tests" / "golden" / "reliability_demo.json"
+# The response for it, where the UI's tests can import it too (they draw the panel).
+EXPECTED = ROOT / "ui" / "src" / "reliability" / "fixtures" / "reliability-demo.json"
 DAG_ID = "demo_reliability"
 ABOUT = (
     "Real runs of dev/dags/demo_reliability.py in the local sandbox (#174): a flaky task "
@@ -145,7 +146,7 @@ def expected(path: Path = FIXTURE) -> dict[str, Any]:
 
 
 def _write(path: Path, data: dict[str, Any]) -> None:
-    path.write_text(json.dumps(data, indent=1, sort_keys=False) + "\n")
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     print(f"wrote {path}", file=sys.stderr)
 
 
