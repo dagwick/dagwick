@@ -1602,8 +1602,49 @@ def _try(row: Sequence[Any], rescheduled: bool = False, first_poke: Any = None) 
     )
 
 
+@dataclass(frozen=True)
+class Records:
+    """Everything ``summarise_reliability`` needs about one DAG, as ``read_reliability``
+    read it: plain records, so they can be saved as a fixture and summarised again."""
+
+    runs: list[Run]
+    tries: list[Try]
+    graph: Graph
+    now: datetime
+    graphs: Mapping[str, Graph] = field(default_factory=dict)
+    graph_version: str | None = None
+    limits: Limits = field(default_factory=Limits)
+    pools: Mapping[str, int] = field(default_factory=dict)
+    freshness: Mapping[str, Any] | None = None
+    paused: bool | None = None
+
+    def summarise(self, settings: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return summarise_reliability(
+            self.runs,
+            self.tries,
+            self.graph,
+            self.now,
+            settings,
+            graphs=self.graphs,
+            graph_version=self.graph_version,
+            limits=self.limits,
+            pools=self.pools,
+            freshness=self.freshness,
+            paused=self.paused,
+        )
+
+
 def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any] | None:
-    """Read a DAG's runs, tries and task graphs (read-only) and summarise them.
+    """A DAG's ``/reliability`` response: ``read_reliability``, then summarised with the
+    thresholds from Airflow's configuration. None when the DAG has no serialized version."""
+    from dagwick.settings import reliability as reliability_settings
+
+    records = read_reliability(dag_id, now)
+    return None if records is None else records.summarise(reliability_settings())
+
+
+def read_reliability(dag_id: str, now: datetime | None = None) -> Records | None:
+    """Read a DAG's runs, tries and task graphs (read-only) as plain records.
 
     At most four queries, none per run or per task: the runs with their task counts;
     the detail runs' tries from ``task_instance`` (with pool sizes and reschedules);
@@ -1736,19 +1777,16 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
         latest_version = _text(stored[0].dag_version_id)
         graphs = {_text(s.dag_version_id): task_graph(s.data) for s in stored[1:]}
 
-    from dagwick.settings import reliability as reliability_settings
-
     try:
         fresh = schedule_freshness(latest, runs, now)
     except Exception:  # a timetable we cannot read must not hide the rest of the panel
         log.exception("dagwick: could not read the schedule of DAG %s", dag_id)
         fresh = None
-    return summarise_reliability(
+    return Records(
         runs,
         tries,
         task_graph(latest),
         now,
-        reliability_settings(),
         graphs={v: g for v, g in graphs.items() if v is not None},
         graph_version=latest_version,
         limits=concurrency_limits(latest),

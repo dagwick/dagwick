@@ -19,4 +19,8 @@ export AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS=True
 export AIRFLOW__DAG_PROCESSOR__REFRESH_INTERVAL=10
 
 export PATH="$ROOT/.venv/bin:$PATH"
+# The one-slot pool demo_reliability.py queues on (#174). Pools live in the database,
+# so create it before Airflow starts: `db migrate` is what standalone runs first anyway.
+airflow db migrate > /dev/null
+airflow pools set dagwick_demo 1 "Demo: one slot, so demo_reliability's loads queue" > /dev/null
 exec airflow standalone
