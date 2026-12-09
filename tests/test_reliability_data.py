@@ -15,7 +15,6 @@ import pytest
 from dagwick.reliability import (
     DETAIL_RUNS,
     MAX_RUNS,
-    NOT_IMPLEMENTED,
     Graph,
     Run,
     Try,
@@ -100,8 +99,7 @@ def test_a_dag_without_runs_says_why_in_every_section(schema):
     assert result["time_lost"]["reason"] == "no_runs"
     assert result["level"]["level"] == "not_enough_runs"
     assert result["retries"] == {"tasks": [], "flaky_runs": None, "reason": "no_runs"}
-    for section in ("drift",):
-        assert result[section] == {"reason": NOT_IMPLEMENTED}
+    assert result["drift"]["reason"] == "no_runs"
 
 
 def test_one_run(schema):

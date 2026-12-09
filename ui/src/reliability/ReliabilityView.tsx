@@ -1,8 +1,9 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { fetchReliability, useLoad } from "../api";
 import type { CriticalPath as CriticalPathSection, Reliability, RetryOutcomes as RetrySection } from "../types";
 import { CriticalPath } from "./CriticalPath";
+import { DurationDrift, hasDrift } from "./DurationDrift";
 import { RetryOutcomes } from "./RetryOutcomes";
 import { SummaryStrip } from "./SummaryStrip";
 
@@ -52,14 +53,14 @@ export function ReliabilityPanel({
   error?: string;
   dagId: string;
 }) {
+  const [picked, setPicked] = useState<string | null>(null);
   if (error) return null;
   if (!data) return <Skeleton />;
   const { window, level, summary } = data;
   const empty = window.runs === 0;
   const tooFew = !empty && level.level === "not_enough_runs";
   const path = !empty && !tooFew && hasCriticalPath(data.critical_path);
-  // Duration drift (#171) goes in the second column, beside the critical path, once
-  // its section has data. Until then `data.drift` is pending and the path takes the width.
+  const drift = !empty && !tooFew && hasDrift(data.drift);
   const retries = !empty && !tooFew && hasRetryOutcomes(data.retries);
   return (
     <section className="dagwick-rv" aria-label="Run reliability">
@@ -77,11 +78,23 @@ export function ReliabilityPanel({
           {tooFew && (
             <p className="dagwick-rv-line">Run reliability appears after {level.thresholds.min_runs} finished runs.</p>
           )}
-          {path && (
+          {(path || drift) && (
             <div className="dagwick-rv-cols">
-              <div className="dagwick-rv-card dagwick-rv-path">
-                <CriticalPath data={data.critical_path} dagId={dagId} />
-              </div>
+              {path && (
+                <div className="dagwick-rv-card dagwick-rv-path">
+                  <CriticalPath data={data.critical_path} dagId={dagId} highlight={picked} />
+                </div>
+              )}
+              {drift && (
+                <div className="dagwick-rv-card dagwick-rv-drift">
+                  <DurationDrift
+                    data={data.drift}
+                    days={window.days}
+                    onSelect={path ? setPicked : undefined}
+                    selected={picked}
+                  />
+                </div>
+              )}
             </div>
           )}
           {retries && (

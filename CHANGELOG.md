@@ -12,14 +12,24 @@ All notable changes to this project are documented here. The format follows
   Run health next to the score and answers two questions: can I rely on this
   DAG, and where do its runs lose time? From the top: the summary strip with
   the reliability level (#169), the critical path of a typical run (#170) with
-  the time lost to retries and waiting on it (#168), and retry outcomes (#172).
-  Duration drift (#171) will take the slot beside retry outcomes. One request,
+  the time lost to retries and waiting on it (#168) beside duration drift
+  (#171), and retry outcomes (#172). One request,
   a skeleton while it loads, one line when there are no runs, the strip alone
   before there are enough runs for the rest, and a note when the DAG is paused
   (the reliability response's `window` adds `paused`). Shape and colour
   together, never colour alone: an amber dot is a retry, a red square a
   failure, a hatch is waiting. The columns stack on narrow screens. Never part
   of the score.
+- **Duration drift** (#171): is the typical run getting slower, and why? The
+  median successful run of the last 7 days against the rest of the window
+  (`4m 28s → 5m 20s · +19 %`), split into the tasks, retries and waiting that
+  caused it, as a diverging bar chart that always adds up to the change
+  (anything medians can't explain is shown as "unattributed"). Only critical-path
+  time counts, so a slower task off the path contributes nothing. One takeaway
+  line, "slower since 26 Nov" when one day explains the change, a green
+  "Stable" line under 10 % and 30 s, and a busy DAG compares its older and newer
+  runs instead of weeks. Click a task's row to highlight it in the critical path.
+  The response's `drift` section is filled in (tests/schemas/reliability.json).
 - **Reliability on the fleet page** (#176). Every DAG gets a **Reliability**
   column (the level as a mark and a word, its reasons in the tooltip) and a
   **Time lost (30 d)** column (retries, queue and scheduling in the tooltip).

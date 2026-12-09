@@ -198,6 +198,32 @@ html.dark .dagwick {
 .dagwick-rv-paused { margin: 0; padding: 6px 12px; border-radius: 10px; font-size: 13px; color: var(--dagwick-muted); background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
 .dagwick-rv-cols { display: grid; grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); gap: 12px; }
 .dagwick-rv-cols > :only-child { grid-column: 1 / -1; }
+/* Duration drift (#171): a diverging bar chart. Slower to the right (neutral), faster
+   to the left (green), waiting hatched amber; the signed value says it without colour. */
+.dagwick-drift-change { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
+.dagwick-drift-change strong { font-size: 15px; }
+.dagwick-drift-pct { font-weight: 600; }
+.dagwick-drift-pct--faster { color: var(--dagwick-pass); }
+.dagwick-drift-since { font-size: 12px; color: var(--dagwick-muted); }
+.dagwick-drift-chart { display: grid; gap: 4px; margin-top: 4px; }
+.dagwick-drift-row { display: grid; grid-template-columns: fit-content(55%) minmax(56px, 1fr) 4.5em; align-items: center; gap: 8px; font-size: 12.5px; border-radius: 6px; }
+.dagwick-drift-row--selected { background: var(--dagwick-surface); }
+.dagwick-drift-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dagwick-drift-name code { font-size: 12px; }
+.dagwick-drift-pick { min-width: 0; padding: 1px 4px; margin: 0 -4px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.dagwick-drift-pick:hover, .dagwick-drift-pick:focus-visible { background: var(--dagwick-surface); }
+.dagwick-drift-pick:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-drift-row .dagwick-rl-has-tip { display: block; }
+.dagwick-drift-track { display: block; width: 100%; height: 12px; }
+.dagwick-drift-zero { stroke: var(--dagwick-border); stroke-width: 0.6; vector-effect: non-scaling-stroke; }
+.dagwick-drift-bar--slower { fill: var(--dagwick-text); }
+.dagwick-drift-bar--faster { fill: var(--dagwick-pass); }
+.dagwick-drift-bar--rest { fill: var(--dagwick-neutral); }
+.dagwick-drift-value { text-align: right; white-space: nowrap; }
+.dagwick-drift-value--faster { color: var(--dagwick-pass); }
+.dagwick-drift-foot { margin: 6px 0 0; font-size: 12px; color: var(--dagwick-muted); }
+.dagwick-drift-stable { margin: 6px 0 0; font-size: 13px; color: var(--dagwick-pass); }
+.dagwick-cp-row--highlight { outline: 2px solid var(--dagwick-accent); outline-offset: -1px; border-radius: 4px; }
 .dagwick-rv-card { min-width: 0; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
 .dagwick-rv .dagwick-rl, .dagwick-rv-card > section { margin: 0; }
 .dagwick-num { font-variant-numeric: tabular-nums; }
