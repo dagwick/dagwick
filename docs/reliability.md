@@ -13,6 +13,8 @@ bottom:
 3. [duration drift](#duration-drift);
 4. [retry outcomes](#retry-outcomes).
 
+![The Run reliability panel on the demo DAG: an unreliable level, the critical path with build_report off it, duration drift putting the whole slowdown on transform_orders, and retry outcomes with a failing and a flaky task](screenshots/reliability.png)
+
 The panel reads `GET /dagwick/api/reliability?dag_id=…`, with the same permissions
 as the old Run health panel: read on the DAG, plus DAG Runs and Task Instances. The
 fleet page shows each DAG's level and time lost too: see [The fleet page](#the-fleet-page).
