@@ -10,7 +10,7 @@ bottom:
 
 1. the [summary strip](#summary-strip), with the [reliability level](#reliability-level);
 2. the [critical path](#critical-path) of a typical run;
-3. [duration drift](#duration-drift) (not written yet);
+3. [duration drift](#duration-drift);
 4. [retry outcomes](#retry-outcomes).
 
 The panel reads `GET /dagwick/api/reliability?dag_id=…`, with the same permissions
@@ -163,9 +163,48 @@ how often it is on the path.
 
 ## Duration drift
 
-Not written yet (#171): this section will say whether the typical run is getting
-slower and which tasks caused it. Until then the API returns
-`"drift": {"reason": "not_implemented"}` and the panel leaves it out.
+Is the typical run getting slower, and why? Airflow shows that runs got slower; it
+never says which tasks or how much waiting caused it. Duration drift compares the
+**typical run** (the median duration of successful runs) of two periods, `4m 28s →
+5m 20s · +19 %`, and splits the change into what caused it, as a diverging bar
+chart: slower to the right, faster to the left in green, waiting hatched amber.
+Each row shows its signed seconds (`+58s`, `−8s`).
+
+**The periods.** The last **7 days** against the rest of the 30-day window, when
+each has at least **3** successful runs whose tries were read (the newest 60 runs).
+A busy DAG whose 60 newest runs are all from the last week has no earlier runs with
+tries, so its runs with tries are split in two halves by when they ended instead:
+"older 30 runs → newer 30 runs". With fewer runs the card says "Not enough runs to
+compare yet".
+
+**What caused it.** Each successful run's duration is split along its own critical
+path into parts that add up to it exactly: each path task's own run time, the
+**retries** on it, **waiting** in the queue (scheduling delay and queue wait, as in
+time lost), and the **time between tasks** (the scheduler's own latency). A part's
+contribution is its median in the recent period minus its median in the prior one;
+a task in a run where it isn't on the path counts 0, so a slower task off the path
+contributes nothing, as it should: it didn't change the run time.
+
+At most three contributors are drawn, the largest first; the rest are summed into
+one "N others" row. Medians don't add up exactly, so any difference is shown as
+**unattributed** rather than hidden: the rows always add up to the change. Hover a
+row for its median before and now and how many runs each comes from. Click a task's
+row to highlight it in the critical path.
+
+One line says what the rows mean: "`transform_orders` accounts for the whole
+slowdown" (one task with 90 % of it), "Half of the slowdown is time waiting in the
+queue" (waiting with 40 % or more), or "No single task: the slowdown is spread across
+14 tasks".
+
+**Stable.** When the typical run changed by less than **10 %** and less than **30 s**,
+one green line replaces the chart: "Stable · typical run 5m 20s, ±3 % vs the prior
+3 weeks". Both limits, so a two-minute job isn't stable after +25 s and a three-hour
+job isn't drifting after +40 s.
+
+**Since when.** For the 7-day comparison, the daily medians of the window are split
+in two where each side is closest to its own median. When the step between the two
+explains at least **70 %** of the change, the header says when the new level began:
+"slower since 26 Nov".
 
 ## Retry outcomes
 

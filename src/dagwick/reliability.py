@@ -1062,7 +1062,6 @@ WINDOW_DAYS = 30
 MAX_RUNS = 500
 DETAIL_RUNS = 60  # runs whose tries are read: keeps a big, busy DAG bounded
 FINISHED = ("success", "failed")
-NOT_IMPLEMENTED = "not_implemented"  # a section a later issue fills in
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -1343,15 +1342,279 @@ def reliability_level(
     return decide_level(counts, now, settings)
 
 
+# --- Duration drift (#171) ---------------------------------------------------------
+
+MIN_RUNS_FOR_TREND = 3  # successful runs each period needs before two periods are compared
+# Stable: the typical run changed by less than this share of the prior one AND by less
+# than STABLE_SECONDS. Both, so a 2-minute job isn't "stable" after +25 s, and a 3-hour
+# job isn't "drifting" after +40 s.
+STABLE_PCT = 10.0
+STABLE_SECONDS = 30.0
+DRIFT_ROWS = 3  # contributors drawn; the rest are summed into one "others" row
+MIN_CONTRIBUTION_SECONDS = 0.5  # a contribution or remainder below this isn't drawn
+WHOLE_SHARE = 0.9  # one task with this share of the change "accounts for the whole" of it
+MAIN_SHARE = 0.5  # ... with this share, it accounts for that much of it
+WAITING_SHARE = 0.4  # waiting with this share of the change gets the takeaway
+CHANGE_POINT_SHARE = 0.7  # a change point is shown when it explains this share of the change
+MIN_CHANGE_POINT_DAYS = 2  # days with runs each side of a change point
+
+Component = tuple[str, str | None]  # ("task" | "retries", task_id) or ("waiting" | "gaps", None)
+WAITING: Component = ("waiting", None)
+GAPS: Component = ("gaps", None)
+
+
+def run_components(
+    run: Run, run_chains: Mapping[Key, Sequence[Try]], graph: Graph
+) -> dict[Component, float]:
+    """One successful run's duration, split along its critical path (#170), in seconds.
+
+    Walk the path in order, from the run's start. Each path task's span, from when the
+    task before it ended to when it ended, splits into: ``waiting`` (#168: scheduling
+    delay and queue wait of its tries), ``retries`` on it (``retry_overhead``), its own
+    ``task`` time (the rest from its first start: its final try's run time), and
+    ``gaps`` (the scheduler's own latency before it was ready to queue, and after the
+    last path task until the run ended). The parts add up to the run's duration
+    exactly. A mapped task is the instance that held the run up (``held_up``).
+    Empty when the run has no start, end or tries.
+    """
+    origin, end = _ts(run.start), _ts(run.end)
+    if origin is None or end is None or not run_chains:
+        return {}
+    nodes = _nodes(run_chains)
+    parts: dict[Component, float] = defaultdict(float)
+    cursor = origin
+    for task_id in path_of(run_chains, graph):
+        chain = held_up(nodes[task_id].instances)
+        first, done = _first_start(chain), _finish(chain)[0]
+        before = first - cursor  # from when it could start, roughly, to its first start
+        first_wait = waiting(chain[0])
+        wait = min(first_wait.total, max(before, 0.0)) if first_wait else 0.0
+        later = sum(w.total for w in map(waiting, chain[1:]) if w is not None)
+        retried = retry_overhead(chain)
+        parts[WAITING] += wait + later
+        parts[GAPS] += before - wait
+        parts[("retries", task_id)] += retried
+        parts[("task", task_id)] += done - first - retried - later
+        cursor = done
+    parts[GAPS] += end - cursor
+    return {k: v for k, v in parts.items() if k[0] != "retries" or v}
+
+
+def _duration(run: Run) -> float | None:
+    start, end = _ts(run.start), _ts(run.end)
+    return None if start is None or end is None else end - start
+
+
+def _periods(
+    ok: Sequence[Run], detailed: Collection[str], now: datetime
+) -> tuple[str, list[Run], list[Run]] | None:
+    """The two periods to compare: ("days", prior, recent) or ("runs", older, newer).
+
+    By days when both the last RECENT_DAYS and the rest of the window have
+    MIN_RUNS_FOR_TREND successful runs with tries: the header compares all their
+    successful runs. Otherwise (a busy DAG, whose detail runs are all recent) the
+    successful runs with tries, split in two halves by when they ended, the older half
+    one run larger when odd. None when there aren't enough runs for either.
+    """
+    since = (_ts(now) or 0.0) - RECENT_DAYS * 86400
+    recent = [r for r in ok if (_ts(r.end) or 0.0) >= since]
+    prior = [r for r in ok if (_ts(r.end) or 0.0) < since]
+    if all(sum(r.run_id in detailed for r in p) >= MIN_RUNS_FOR_TREND for p in (prior, recent)):
+        return "days", prior, recent
+    with_tries = sorted((r for r in ok if r.run_id in detailed), key=lambda r: _ts(r.end) or 0.0)
+    if len(with_tries) < 2 * MIN_RUNS_FOR_TREND:
+        return None
+    half = (len(with_tries) + 1) // 2
+    return "runs", with_tries[:half], with_tries[half:]
+
+
+def _period(runs: Sequence[Run], detail: int) -> dict[str, Any]:
+    ends = [r.end for r in runs if r.end is not None]
+    return {
+        "runs": len(runs),
+        "detail_runs": detail,
+        "typical_seconds": round(
+            statistics.median(d for r in runs if (d := _duration(r)) is not None), 1
+        ),
+        "from": _iso(min(ends, key=_ts)) if ends else None,  # naive (SQLite) and aware mix
+        "to": _iso(max(ends, key=_ts)) if ends else None,
+    }
+
+
+def change_point(runs: Sequence[Run], change: float) -> dict[str, Any] | None:
+    """The first day of the new level ("slower since 26 Nov"), or None.
+
+    Daily medians of the successful runs' durations (by the UTC day they ended), split
+    in two where each side is closest to its own median (least absolute deviation),
+    with at least MIN_CHANGE_POINT_DAYS days each side. Shown only when the step
+    between the two sides' medians explains at least CHANGE_POINT_SHARE of ``change``
+    (and not much more: the same share the other way).
+    """
+    days: dict[str, list[float]] = defaultdict(list)
+    for r in runs:
+        took = _duration(r)
+        if took is not None and r.end is not None:
+            days[datetime.fromtimestamp(_ts(r.end) or 0.0, timezone.utc).date().isoformat()].append(
+                took
+            )
+    ordered = sorted(days)
+    medians = [statistics.median(days[d]) for d in ordered]
+    if not change or len(medians) < 2 * MIN_CHANGE_POINT_DAYS:
+        return None
+
+    def cost(xs: Sequence[float]) -> float:
+        m = statistics.median(xs)
+        return sum(abs(x - m) for x in xs)
+
+    split = min(
+        range(MIN_CHANGE_POINT_DAYS, len(medians) - MIN_CHANGE_POINT_DAYS + 1),
+        key=lambda k: (cost(medians[:k]) + cost(medians[k:]), k),
+    )
+    step = statistics.median(medians[split:]) - statistics.median(medians[:split])
+    share = step / change
+    if not CHANGE_POINT_SHARE <= share <= 1 / CHANGE_POINT_SHARE:
+        return None
+    return {"date": ordered[split], "explains_pct": round(share * 100)}
+
+
+def _row(kind: str, task_id: str | None, seconds: float, **extra: Any) -> dict[str, Any]:
+    return {"kind": kind, "task_id": task_id, "seconds": round(seconds, 1), **extra}
+
+
+def _drift_takeaway(rows: Sequence[Mapping[str, Any]], change: float, tasks: int) -> dict[str, Any]:
+    """One sentence on what caused the change: one task, waiting, or nothing in
+    particular. ``tasks`` is how many tasks' time moved the same way as the change."""
+    word = "slowdown" if change > 0 else "speed-up"
+    named = [r for r in rows if r["kind"] in ("task", "retries", "waiting", "gaps")]
+    top = named[0] if named else None
+    share = top["seconds"] / change if top else 0.0
+    by_name = {
+        "task": "`{}` accounts for",
+        "retries": "Retries on `{}` account for",
+        "gaps": "Time between tasks accounts for",
+        "waiting": "Waiting in the queue accounts for",
+    }
+    if top and share >= WHOLE_SHARE:
+        lead = by_name[top["kind"]].format(top["task_id"])
+        return {"kind": "whole", "task_id": top["task_id"], "text": f"{lead} the whole {word}."}
+    wait = next((r for r in named if r["kind"] == "waiting"), None)
+    if wait and wait["seconds"] / change >= WAITING_SHARE and (top is wait or share < MAIN_SHARE):
+        pct = round(wait["seconds"] / change * 100)
+        amount = "Half" if 45 <= pct <= 55 else f"{pct} %"
+        text = f"{amount} of the {word} is time waiting in the queue."
+        return {"kind": "waiting", "task_id": None, "text": text}
+    if top and share >= MAIN_SHARE:
+        lead = by_name[top["kind"]].format(top["task_id"])
+        return {
+            "kind": "main",
+            "task_id": top["task_id"],
+            "text": f"{lead} {round(share * 100)} % of the {word}.",
+        }
+    return {
+        "kind": "spread",
+        "task_id": None,
+        "text": f"No single task: the {word} is spread across {tasks} tasks.",
+    }
+
+
+def _no_drift(reason: str) -> dict[str, Any]:
+    return {
+        "periods": None,
+        "change_seconds": None,
+        "change_pct": None,
+        "stable": False,
+        "rows": [],
+        "takeaway": None,
+        "change_point": None,
+        "reason": reason,
+    }
+
+
 def duration_drift(
     runs: Sequence[Run],
     tries: Sequence[Try],
     graph: Graph,
     now: datetime,
-    settings: Mapping[str, Any],
+    settings: Mapping[str, Any] | None = None,
+    graphs: Mapping[str, Graph] | None = None,
 ) -> dict[str, Any]:
-    """The change in the typical run and what caused it (#171). Not written yet."""
-    return {"reason": NOT_IMPLEMENTED}
+    """The change in the typical run and what caused it (#171).
+
+    The typical run is the median duration of a period's successful runs; ``periods``
+    says which two are compared (``_periods``). The change is split into contributors:
+    each run's duration is split along its critical path (``run_components``), and a
+    contributor's share is the median of its part over the recent period's runs minus
+    over the prior period's (0 in a run where it isn't on the path, so a slower task
+    off the path contributes nothing). Medians don't add up exactly, so ``rows`` end
+    with what is ``unattributed``: the rows always add up to ``change_seconds``.
+
+    ``rows``: the DRIFT_ROWS largest contributors (by size), then ``others`` (the rest,
+    summed, with their ``count``), then ``unattributed``; a contributor carries its
+    ``prior_seconds`` and ``recent_seconds`` medians. ``stable`` is True when the change
+    is under STABLE_PCT % and under STABLE_SECONDS. ``change_point`` (by days only) is
+    the day the new level started, when one explains the change. ``reason`` is None,
+    "no_runs" or "not_enough_runs". ``runs`` are the window's runs and ``tries`` the
+    detail runs' tries; ``graphs`` the task graphs of older DAG versions.
+    """
+    if not runs:
+        return _no_drift("no_runs")
+    ok = [r for r in runs if _state(r.state) == "success" and _duration(r) is not None]
+    by_run = _by_run(chains(tries, ok))
+    picked = _periods(ok, {r for r, c in by_run.items() if c}, now)
+    if picked is None:
+        return _no_drift("not_enough_runs")
+    kind, prior, recent = picked
+
+    parts = [
+        [
+            run_components(r, by_run[r.run_id], _graph_for(r, graph, graphs))
+            for r in period
+            if by_run.get(r.run_id)
+        ]
+        for period in (prior, recent)
+    ]
+    before, after = _period(prior, len(parts[0])), _period(recent, len(parts[1]))
+    change = after["typical_seconds"] - before["typical_seconds"]
+    pct = round(change / before["typical_seconds"] * 100, 1) if before["typical_seconds"] else None
+
+    def median(runs_parts: Sequence[Mapping[Component, float]], key: Component) -> float:
+        return statistics.median(p.get(key, 0.0) for p in runs_parts)
+
+    keys = sorted({k for p in parts[0] + parts[1] for k in p}, key=lambda k: (k[0], k[1] or ""))
+    moved = {k: (median(parts[0], k), median(parts[1], k)) for k in keys}
+    contributions = sorted(
+        ((k, b - a) for k, (a, b) in moved.items() if round(b - a, 1)),  # unchanged: no row
+        key=lambda kc: (-abs(kc[1]), kc[0][0], kc[0][1] or ""),
+    )
+    rows = [
+        _row(
+            k[0], k[1], c, prior_seconds=round(moved[k][0], 1), recent_seconds=round(moved[k][1], 1)
+        )
+        for k, c in contributions[:DRIFT_ROWS]
+    ]
+    rest = contributions[DRIFT_ROWS:]
+    if rest and abs(sum(c for _, c in rest)) >= MIN_CONTRIBUTION_SECONDS:
+        rows.append(_row("others", None, sum(c for _, c in rest), count=len(rest)))
+    remainder = change - sum(r["seconds"] for r in rows)
+    if abs(remainder) >= MIN_CONTRIBUTION_SECONDS:
+        rows.append(_row("unattributed", None, remainder))
+    elif rows:  # rounding: keep the rows adding up to the change, to the tenth
+        rows[0]["seconds"] = round(rows[0]["seconds"] + remainder, 1)
+
+    stable = abs(change) < STABLE_SECONDS and (pct is None or abs(pct) < STABLE_PCT)
+    same_way = sum(
+        1 for k, c in contributions if k[0] == "task" and c * change > 0 and abs(c) >= 1.0
+    )
+    return {
+        "periods": {"kind": kind, "recent_days": RECENT_DAYS, "prior": before, "recent": after},
+        "change_seconds": round(change, 1),
+        "change_pct": pct,
+        "stable": stable,
+        "rows": rows,
+        "takeaway": None if stable or not change else _drift_takeaway(rows, change, same_way),
+        "change_point": None if stable or kind != "days" else change_point(ok, change),
+        "reason": None,
+    }
 
 
 # --- Retry outcomes (#172) --------------------------------------------------------------
@@ -1547,7 +1810,7 @@ def summarise_reliability(
         "level": reliability_level(runs, detail_tries, now, settings, freshness),
         "summary": summary(runs, now, freshness, settings),
         "critical_path": critical_path(detail, detail_tries, graph, now, graphs),
-        "drift": duration_drift(runs, detail_tries, graph, now, settings),
+        "drift": duration_drift(runs, detail_tries, graph, now, settings, graphs),
         "retries": retry_outcomes(runs, detail_tries, now, settings),
         "time_lost": time_lost(detail, detail_tries, paths, len(runs), limits, pools),
     }
