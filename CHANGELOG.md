@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows
 - **Reliability on the fleet page** (#176). Every DAG gets a **Reliability**
   column (the level as a mark and a word, its reasons in the tooltip) and a
   **Time lost (30 d)** column (retries, queue and scheduling in the tooltip).
-  New sorts, **Least reliable** and **Most time lost**, filter chips for
+  A Sort menu with **Least reliable** and **Most time lost**, filter chips for
   Unreliable, At risk and Reliable, and a summary line: "3 DAGs unreliable ·
   7 at risk · 1h 42m lost to retries and queues in 30 days", linking the three
   DAGs that lost the most. The level uses the DAG tab's rules on the same runs;
