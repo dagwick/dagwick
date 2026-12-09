@@ -18,12 +18,10 @@ def test_the_sandbox_creates_the_pool_the_reliability_demo_queues_on():
     assert run.index("airflow pools set") < run.index("exec airflow standalone")
 
 
-def test_the_reliability_demo_dag_parses(tmp_path):
-    from airflow.dag_processing.dagbag import DagBag
+def test_the_reliability_demo_dag_parses():
+    from conftest import _serialized  # imports DagBag from where this Airflow keeps it
 
-    bag = DagBag(str(Path(__file__).parents[1] / "dev" / "dags" / "demo_reliability.py"))
-    assert not bag.import_errors
-    dag = bag.dags["demo_reliability"]
+    dag = _serialized("demo_reliability.py")
     pools = {t.task_id: t.pool for t in dag.tasks}
     assert pools["ingest.load_orders"] == pools["ingest.load_customers"] == "dagwick_demo"
     assert dag.max_active_runs == 1
