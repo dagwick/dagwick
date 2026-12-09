@@ -1,0 +1,467 @@
+{
+  "window": {
+    "days": 30,
+    "runs": 42,
+    "detail_runs": 42,
+    "truncated": false,
+    "generated_at": "2026-12-09T13:13:18.945507+00:00",
+    "graph_version": "v1",
+    "graph_versions": {
+      "latest": 42,
+      "older": 0,
+      "unknown": 0
+    },
+    "paused": false
+  },
+  "level": {
+    "level": "unreliable",
+    "label": "Unreliable",
+    "reasons": [
+      {
+        "code": "low_success_rate",
+        "text": "83.3% of runs succeeded (below 90%)"
+      }
+    ],
+    "thresholds": {
+      "reliable_success": 98.0,
+      "unreliable_success": 90.0,
+      "reliable_retry_rate": 2.0,
+      "quiet_days": 7,
+      "min_runs": 5
+    },
+    "reason": null
+  },
+  "summary": {
+    "runs": 42,
+    "succeeded": 35,
+    "failed": 7,
+    "success_rate": 83.3,
+    "tasks_finished": 504,
+    "tasks_retried": 18,
+    "retry_rate": 3.6,
+    "last_run": {
+      "run_id": "run_42",
+      "state": "success",
+      "end": "2026-12-09T13:13:11.732599+00:00"
+    },
+    "last_failure": {
+      "run_id": "run_33",
+      "state": "failed",
+      "end": "2026-12-09T13:05:03.541130+00:00"
+    },
+    "last_success": {
+      "run_id": "run_42",
+      "state": "success",
+      "end": "2026-12-09T13:13:11.732599+00:00"
+    },
+    "quiet_days": 7,
+    "failed_recently": 7,
+    "freshness": {
+      "scheduled": true,
+      "no_schedule_reason": null,
+      "expected_interval_seconds": 180.0,
+      "stale": false
+    },
+    "reason": null
+  },
+  "critical_path": {
+    "run_id": "run_36",
+    "start": "2026-12-09T13:06:46.013034+00:00",
+    "duration_seconds": 50.1,
+    "version": "v1",
+    "fallback": false,
+    "runs": 35,
+    "path": [
+      "start",
+      "ingest.fetch_api",
+      "ingest.load_customers",
+      "transform_orders",
+      "score_partition",
+      "publish"
+    ],
+    "tasks": [
+      {
+        "task_id": "start",
+        "group": null,
+        "start": 0.0,
+        "end": 1.4,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "build_report",
+        "group": null,
+        "start": 1.9,
+        "end": 23.4,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": false,
+        "critical": false,
+        "on_path_pct": 0.0,
+        "slack": 23.4,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "ingest.fetch_api",
+        "group": "ingest",
+        "start": 1.9,
+        "end": 6.4,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "ingest.load_orders",
+        "group": "ingest",
+        "start": 7.0,
+        "end": 14.4,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": false,
+        "critical": false,
+        "on_path_pct": 0.0,
+        "slack": 8.1,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "ingest.load_customers",
+        "group": "ingest",
+        "start": 15.0,
+        "end": 22.4,
+        "waiting": 8.1,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "transform_orders",
+        "group": null,
+        "start": 23.0,
+        "end": 42.4,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "score_partition",
+        "group": null,
+        "start": 43.1,
+        "end": 46.8,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": 5,
+        "map_index": 1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      },
+      {
+        "task_id": "publish",
+        "group": null,
+        "start": 47.1,
+        "end": 49.5,
+        "waiting": 0.0,
+        "failed": [],
+        "between_tries": [],
+        "gaps": [],
+        "tries": 1,
+        "mapped": null,
+        "map_index": -1,
+        "try_number": 1,
+        "state": "success",
+        "on_path": true,
+        "critical": true,
+        "on_path_pct": 100.0,
+        "slack": null,
+        "setup": false,
+        "teardown": false
+      }
+    ],
+    "takeaway": {
+      "kind": "longest_off_path",
+      "task_id": "build_report",
+      "share_pct": 43,
+      "text": "`build_report` is the longest task but off the critical path: optimising it saves 0 s."
+    },
+    "reason": null
+  },
+  "drift": {
+    "reason": "not_implemented"
+  },
+  "retries": {
+    "tasks": [
+      {
+        "task_id": "publish",
+        "pattern": "failing",
+        "retried": 7,
+        "recovered": 0,
+        "exhausted": 7,
+        "retried_runs": 7,
+        "runs": 42,
+        "mapped": null,
+        "overhead_seconds": 56.0,
+        "marks": [
+          {
+            "outcome": "exhausted",
+            "run_id": "run_05",
+            "map_index": -1
+          },
+          {
+            "outcome": "exhausted",
+            "run_id": "run_08",
+            "map_index": -1
+          },
+          {
+            "outcome": "exhausted",
+            "run_id": "run_10",
+            "map_index": -1
+          },
+          {
+            "outcome": "exhausted",
+            "run_id": "run_14",
+            "map_index": -1
+          },
+          {
+            "outcome": "exhausted",
+            "run_id": "run_22",
+            "map_index": -1
+          },
+          {
+            "outcome": "exhausted",
+            "run_id": "run_31",
+            "map_index": -1
+          },
+          {
+            "outcome": "exhausted",
+            "run_id": "run_33",
+            "map_index": -1
+          }
+        ],
+        "latest": {
+          "run_id": "run_33",
+          "map_index": -1,
+          "try_number": 2
+        }
+      },
+      {
+        "task_id": "ingest.fetch_api",
+        "pattern": "flaky",
+        "retried": 11,
+        "recovered": 11,
+        "exhausted": 0,
+        "retried_runs": 11,
+        "runs": 42,
+        "mapped": null,
+        "overhead_seconds": 170.6,
+        "marks": [
+          {
+            "outcome": "recovered",
+            "run_id": "run_01",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_02",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_15",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_19",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_23",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_25",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_26",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_29",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_37",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_40",
+            "map_index": -1
+          },
+          {
+            "outcome": "recovered",
+            "run_id": "run_42",
+            "map_index": -1
+          }
+        ],
+        "latest": {
+          "run_id": "run_42",
+          "map_index": -1,
+          "try_number": 2
+        }
+      }
+    ],
+    "flaky_runs": {
+      "recovered": 7,
+      "failed": 7
+    },
+    "reason": null
+  },
+  "time_lost": {
+    "seconds": 565.3,
+    "estimated": false,
+    "runs": 42,
+    "window_runs": 42,
+    "share_pct": 26.5,
+    "breakdown": {
+      "retries": 226.7,
+      "queue": 5.1,
+      "scheduling": 333.6
+    },
+    "top_tasks": [
+      {
+        "task_id": "ingest.load_customers",
+        "seconds": 332.8,
+        "retries": 0.0,
+        "queue": 0.3,
+        "scheduling": 332.5,
+        "runs": 42,
+        "cause": {
+          "kind": "pool",
+          "pool": "dagwick_demo",
+          "slots": 1,
+          "text": "waited in pool `dagwick_demo` (1 slot)",
+          "share_pct": 99.9
+        }
+      },
+      {
+        "task_id": "ingest.fetch_api",
+        "seconds": 171.7,
+        "retries": 170.6,
+        "queue": 0.8,
+        "scheduling": 0.3,
+        "runs": 13,
+        "cause": {
+          "kind": "worker",
+          "text": "waiting for a worker",
+          "share_pct": 100.0
+        }
+      },
+      {
+        "task_id": "publish",
+        "seconds": 57.2,
+        "retries": 56.0,
+        "queue": 0.9,
+        "scheduling": 0.2,
+        "runs": 11,
+        "cause": {
+          "kind": "worker",
+          "text": "waiting for a worker",
+          "share_pct": 100.0
+        }
+      }
+    ],
+    "cause": {
+      "kind": "pool",
+      "pool": "dagwick_demo",
+      "slots": 1,
+      "text": "waited in pool `dagwick_demo` (1 slot)",
+      "share_pct": 98.2
+    },
+    "waits_longer_than_runs": [],
+    "rescheduled_sensors": [],
+    "left_out": {
+      "deferred": 0,
+      "no_queue_time": 0
+    },
+    "reason": null
+  }
+}

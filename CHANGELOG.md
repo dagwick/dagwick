@@ -63,6 +63,15 @@ All notable changes to this project are documented here. The format follows
   Manual clears are not counted as retries; how they are told apart, and when
   they can't be, is in [docs/retry-outcomes.md](docs/retry-outcomes.md).
 
+- **A demo DAG for Run reliability** (#174), for contributors:
+  `dev/dags/demo_reliability.py` misbehaves on purpose, with a flaky task, a
+  failing one, one that slows down after 20 runs, a long task off the critical
+  path, two tasks queueing on a one-slot pool (`./dev/run.sh` creates it), a
+  mapped task and a task group. `DAGWICK_DEMO_SEED` makes its failures
+  reproducible. `scripts/reliability_fixture.py` saves its sandbox runs as a
+  golden fixture (`tests/golden/reliability_demo.json`) that the backend and UI
+  tests use.
+
 ### Changed
 
 - **Run health is replaced by Run reliability on the DAG tab** (#173). Its
