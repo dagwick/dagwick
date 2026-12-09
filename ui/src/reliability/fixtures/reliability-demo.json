@@ -258,7 +258,57 @@
     "reason": null
   },
   "drift": {
-    "reason": "not_implemented"
+    "periods": {
+      "kind": "runs",
+      "recent_days": 7,
+      "prior": {
+        "runs": 18,
+        "detail_runs": 18,
+        "typical_seconds": 40.2,
+        "from": "2026-12-09T12:38:19.589532+00:00",
+        "to": "2026-12-09T12:55:38.728835+00:00"
+      },
+      "recent": {
+        "runs": 17,
+        "detail_runs": 17,
+        "typical_seconds": 50.2,
+        "from": "2026-12-09T12:56:29.459124+00:00",
+        "to": "2026-12-09T13:13:11.732599+00:00"
+      }
+    },
+    "change_seconds": 10.0,
+    "change_pct": 24.9,
+    "stable": false,
+    "rows": [
+      {
+        "kind": "task",
+        "task_id": "transform_orders",
+        "seconds": 9.9,
+        "prior_seconds": 9.4,
+        "recent_seconds": 19.4
+      },
+      {
+        "kind": "task",
+        "task_id": "score_partition",
+        "seconds": 0.2,
+        "prior_seconds": 3.6,
+        "recent_seconds": 3.7
+      },
+      {
+        "kind": "waiting",
+        "task_id": null,
+        "seconds": -0.1,
+        "prior_seconds": 8.1,
+        "recent_seconds": 8.0
+      }
+    ],
+    "takeaway": {
+      "kind": "whole",
+      "task_id": "transform_orders",
+      "text": "`transform_orders` accounts for the whole slowdown."
+    },
+    "change_point": null,
+    "reason": null
   },
   "retries": {
     "tasks": [

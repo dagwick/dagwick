@@ -12,9 +12,10 @@ import { ReliabilityPanel } from "./ReliabilityView";
 const html = renderToStaticMarkup(<ReliabilityPanel data={demo as unknown as Reliability} dagId="demo_reliability" />);
 
 describe("the panel on the demo DAG's real runs", () => {
-  it("draws the strip, the critical path and retry outcomes", () => {
+  it("draws the strip, the critical path, duration drift and retry outcomes", () => {
     expect(html).toContain("dagwick-rl-strip");
     expect(html).toContain('aria-label="Critical path"');
+    expect(html).toContain('aria-label="Duration drift"');
     expect(html).toContain('aria-label="Retry outcomes"');
   });
 
@@ -30,5 +31,10 @@ describe("the panel on the demo DAG's real runs", () => {
   it("names the mapped task's five instances and the waiting", () => {
     expect(html).toContain(">×5<");
     expect(html).toMatch(/url\(#dagwick-hatch-/);
+  });
+
+  it("puts the slowdown on transform_orders", () => {
+    expect(html).toContain("<code>transform_orders</code> accounts for the whole slowdown.");
+    expect(html).toContain("typical run · older 18 runs → newer 17 runs");
   });
 });

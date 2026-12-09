@@ -82,3 +82,16 @@ def test_the_mapped_task_and_the_group(response):
     tasks = {t["task_id"]: t for t in response["critical_path"]["tasks"]}
     assert tasks["score_partition"]["mapped"] == 5
     assert tasks["ingest.fetch_api"]["group"] == "ingest"
+
+
+def test_drift_puts_the_slowdown_on_the_task_that_slowed_down(response):
+    # transform_orders sleeps STEP_SECONDS (10 s) longer after STEP_AFTER (20) runs.
+    drift = response["drift"]
+    assert drift["reason"] is None
+    assert drift["periods"]["kind"] == "runs"  # every run is in the last hour
+    assert 8 <= drift["change_seconds"] <= 12
+    top = drift["rows"][0]
+    assert (top["kind"], top["task_id"]) == ("task", "transform_orders")
+    assert 8 <= top["seconds"] <= 12
+    assert drift["takeaway"]["task_id"] == "transform_orders"
+    assert round(sum(r["seconds"] for r in drift["rows"]), 1) == drift["change_seconds"]
