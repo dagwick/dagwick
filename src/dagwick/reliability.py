@@ -1583,7 +1583,8 @@ def duration_drift(
     keys = sorted({k for p in parts[0] + parts[1] for k in p}, key=lambda k: (k[0], k[1] or ""))
     moved = {k: (median(parts[0], k), median(parts[1], k)) for k in keys}
     contributions = sorted(
-        ((k, b - a) for k, (a, b) in moved.items() if round(b - a, 1)),  # unchanged: no row
+        # Under half a second is noise: no row (it ends up in what's unattributed).
+        ((k, b - a) for k, (a, b) in moved.items() if abs(b - a) >= MIN_CONTRIBUTION_SECONDS),
         key=lambda kc: (-abs(kc[1]), kc[0][0], kc[0][1] or ""),
     )
     rows = [

@@ -208,7 +208,7 @@ html.dark .dagwick {
 .dagwick-dd-pct--faster { color: var(--dagwick-pass); }
 .dagwick-dd-since { font-size: 12px; color: var(--dagwick-muted); }
 .dagwick-dd-chart { display: grid; gap: 4px; margin-top: 4px; }
-.dagwick-dd-row { display: grid; grid-template-columns: minmax(0, 38%) minmax(0, 1fr) 4.5em; align-items: center; gap: 8px; font-size: 12.5px; border-radius: 6px; }
+.dagwick-dd-row { display: grid; grid-template-columns: fit-content(55%) minmax(56px, 1fr) 4.5em; align-items: center; gap: 8px; font-size: 12.5px; border-radius: 6px; }
 .dagwick-dd-row--selected { background: var(--dagwick-surface); }
 .dagwick-dd-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dagwick-dd-name code { font-size: 12px; }
