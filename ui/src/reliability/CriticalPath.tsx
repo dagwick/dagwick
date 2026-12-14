@@ -148,14 +148,16 @@ function Track({ bar, duration, hatch }: { bar: Bar; duration: number; hatch: st
   );
 }
 
-type RowProps = { runId: string; dagId: string; duration: number; hatch: string };
+type RowProps = { runId: string; dagId: string; duration: number; hatch: string; highlight: string | null };
 
 function TaskRow({ task, ...p }: { task: Task } & RowProps) {
   const lines = describe(task);
   return (
     <AirflowLink
       to={taskInstancePath(p.dagId, p.runId, task)}
-      className={`dagwick-cp-row${task.critical ? " dagwick-cp-row--critical" : ""}`}
+      className={`dagwick-cp-row${task.critical ? " dagwick-cp-row--critical" : ""}${
+        task.task_id === p.highlight ? " dagwick-cp-row--highlight" : ""
+      }`}
       aria-label={`${task.task_id}: ${lines.join(", ")}`}
     >
       <span className="dagwick-cp-name">
@@ -185,7 +187,7 @@ function FoldRow({ row, ...p }: { row: Extract<ChartRow, { kind: "fold" }> } & R
     : ["off the critical path", "open to list them"];
   const bar: Bar = { start, end, waiting: null, failed: [], between_tries: [], gaps: [], critical: row.critical };
   return (
-    <details className="dagwick-cp-fold">
+    <details className="dagwick-cp-fold" open={row.tasks.some((t) => t.task_id === p.highlight) || undefined}>
       <summary
         className={`dagwick-cp-row${row.critical ? " dagwick-cp-row--critical" : ""}`}
         aria-label={`${name}: ${facts.join(", ")}`}
@@ -278,12 +280,21 @@ function TaskTable({ data }: { data: Section }) {
  * The critical path of a typical run (#170): one real run as a Gantt chart, with the
  * tasks that decided its duration drawn as critical. Takes the "critical_path" section
  * of the Run reliability response and draws nothing when it has no run (`reason`).
+ * `highlight` marks one task (picked in duration drift), opening its fold if it has one.
  */
-export function CriticalPath({ data, dagId }: { data: Section; dagId: string }) {
+export function CriticalPath({
+  data,
+  dagId,
+  highlight = null,
+}: {
+  data: Section;
+  dagId: string;
+  highlight?: string | null;
+}) {
   const hatch = svgId(useId(), "hatch");
   const { run_id: runId, duration_seconds: duration } = data;
   if (data.reason || !runId || !duration) return null;
-  const props: RowProps = { runId, dagId, duration, hatch };
+  const props: RowProps = { runId, dagId, duration, hatch, highlight };
   return (
     <section className="dagwick-cp" aria-label="Critical path">
       <SectionHead
