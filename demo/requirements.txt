@@ -1,5 +1,5 @@
 # The Dagwick release the demo image installs, pinned by hash.
 # Dependabot (pip, /demo) bumps this after each release.
-dagwick==0.3.0 \
-    --hash=sha256:8232c28cbcf36e8037f947f660ec61bc9fa3942354286b18d46a4da5e44033a7 \
-    --hash=sha256:02a5898ff31f01bcb9d2a1df47d644bc65771a46e1330608fb10c801dbd8f6ad
+dagwick==0.4.0 \
+    --hash=sha256:d8be184fd66e930551eec57c49cd621aee6a3c5e23091b2c78e62d7d9f0c73fd \
+    --hash=sha256:dd08ee2aba86d4d8432a2e0c520198dc112eb328ff5268ab3ff2e74b3f1fd3b4

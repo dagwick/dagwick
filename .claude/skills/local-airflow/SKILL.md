@@ -49,7 +49,8 @@ Run each step as its own command, from the repo root.
 | Preview a seasonal mood | add `?dagwick_mood=halloween` (or newroz, christmas, …) to a Dagwick page |
 
 Demo DAGs in `dev/dags`: `demo_shining_pipeline` (A, 100), `demo_average_pipeline` (C),
-`DemoLegacyJob` (F), `demo_acknowledged_ingest` (acknowledged checks) and the
+`DemoLegacyJob` (F), `demo_acknowledged_ingest` (acknowledged checks), `demo_reliability` (flaky, failing,
+slowing and queued tasks for Run reliability; unpause it, runs every 3 min) and the
 `fleet_demo_dags.py` set. Owners are `data-team` and `airflow`; most DAGs have tags.
 
 ## After a change
