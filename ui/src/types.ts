@@ -293,9 +293,44 @@ export interface RetryOutcomes {
   reason: "no_runs" | null;
 }
 
-/** A section a later issue fills in (#171): only why it has no data yet. */
-export interface PendingSection {
-  reason: string;
+/** One of the two periods duration drift compares. */
+export interface DriftPeriod {
+  /** Successful runs in the period. */
+  runs: number;
+  /** Of those, the runs whose tries were read: the rows come from these. */
+  detail_runs: number;
+  /** Median duration of the period's successful runs. */
+  typical_seconds: number;
+  from: string | null;
+  to: string | null;
+}
+
+/** One contributor to the change in the typical run; `seconds` is signed (positive: slower). */
+export interface DriftRow {
+  kind: "task" | "retries" | "waiting" | "gaps" | "others" | "unattributed";
+  task_id: string | null;
+  seconds: number;
+  /** Medians of this part in each period (not for "others" and "unattributed"). */
+  prior_seconds?: number;
+  recent_seconds?: number;
+  /** For "others": how many contributors were summed. */
+  count?: number;
+}
+
+/** The "drift" section of the Run reliability response (#171). */
+export interface DurationDrift {
+  /** days: the last 7 days against the rest of the window; runs: a busy DAG's older runs against its newer ones. */
+  periods: { kind: "days" | "runs"; recent_days: number; prior: DriftPeriod; recent: DriftPeriod } | null;
+  change_seconds: number | null;
+  change_pct: number | null;
+  /** Under 10 % and under 30 s: the panel says "Stable" instead of drawing the rows. */
+  stable: boolean;
+  /** The largest contributors, then "others", then "unattributed": they add up to change_seconds. */
+  rows: DriftRow[];
+  takeaway: { kind: "whole" | "main" | "waiting" | "spread"; task_id: string | null; text: string } | null;
+  /** The first day of the new level, when it explains most of the change. */
+  change_point: { date: string; explains_pct: number } | null;
+  reason: "no_runs" | "not_enough_runs" | null;
 }
 
 /** The whole `GET /dagwick/api/reliability` response (#167): tests/schemas/reliability.json. */
@@ -304,8 +339,7 @@ export interface Reliability {
   level: ReliabilityLevel;
   summary: ReliabilitySummary;
   critical_path: CriticalPath;
-  /** Duration drift (#171); a pending section until it lands. */
-  drift: PendingSection;
+  drift: DurationDrift;
   retries: RetryOutcomes;
   time_lost: TimeLost;
 }

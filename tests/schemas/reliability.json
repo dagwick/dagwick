@@ -8,7 +8,7 @@
     "level": { "$ref": "#/$defs/level" },
     "summary": { "$ref": "#/$defs/summary" },
     "critical_path": { "$ref": "#/$defs/critical_path" },
-    "drift": { "$ref": "#/$defs/pending" },
+    "drift": { "$ref": "#/$defs/drift" },
     "retries": { "$ref": "#/$defs/retries" },
     "time_lost": { "$ref": "#/$defs/time_lost" }
   },
@@ -116,11 +116,82 @@
       "required": ["task_id", "pattern", "retried", "recovered", "exhausted", "retried_runs", "runs", "mapped", "overhead_seconds", "marks", "latest"],
       "additionalProperties": false
     },
-    "pending": {
-      "description": "A section a later issue fills in; until then only its reason.",
+    "drift_period": {
       "type": "object",
-      "properties": { "reason": { "$ref": "#/$defs/reason" } },
-      "required": ["reason"]
+      "properties": {
+        "runs": { "description": "Successful runs in the period.", "type": "integer", "minimum": 0 },
+        "detail_runs": {
+          "description": "Of those, the runs whose tries were read: the rows come from these.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "typical_seconds": { "$ref": "#/$defs/seconds" },
+        "from": { "$ref": "#/$defs/timestamp" },
+        "to": { "$ref": "#/$defs/timestamp" }
+      },
+      "required": ["runs", "detail_runs", "typical_seconds", "from", "to"],
+      "additionalProperties": false
+    },
+    "drift": {
+      "description": "Duration drift (#171): the change in the typical run (median of successful runs), split into what caused it. The rows add up to change_seconds.",
+      "type": "object",
+      "properties": {
+        "periods": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": {
+              "description": "days: the last recent_days against the rest of the window. runs: a busy DAG's older half of runs against its newer half.",
+              "enum": ["days", "runs"]
+            },
+            "recent_days": { "type": "integer", "minimum": 1 },
+            "prior": { "$ref": "#/$defs/drift_period" },
+            "recent": { "$ref": "#/$defs/drift_period" }
+          },
+          "required": ["kind", "recent_days", "prior", "recent"],
+          "additionalProperties": false
+        },
+        "change_seconds": { "type": ["number", "null"] },
+        "change_pct": { "type": ["number", "null"] },
+        "stable": { "type": "boolean" },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "enum": ["task", "retries", "waiting", "gaps", "others", "unattributed"] },
+              "task_id": { "type": ["string", "null"] },
+              "seconds": { "description": "Signed: positive made the run slower.", "type": "number" },
+              "prior_seconds": { "$ref": "#/$defs/seconds" },
+              "recent_seconds": { "$ref": "#/$defs/seconds" },
+              "count": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["kind", "task_id", "seconds"],
+            "additionalProperties": false
+          }
+        },
+        "takeaway": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": { "enum": ["whole", "main", "waiting", "spread"] },
+            "task_id": { "type": ["string", "null"] },
+            "text": { "type": "string", "minLength": 1 }
+          },
+          "required": ["kind", "task_id", "text"],
+          "additionalProperties": false
+        },
+        "change_point": {
+          "type": ["object", "null"],
+          "properties": {
+            "date": { "type": "string", "format": "date" },
+            "explains_pct": { "type": "integer" }
+          },
+          "required": ["date", "explains_pct"],
+          "additionalProperties": false
+        },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "required": ["periods", "change_seconds", "change_pct", "stable", "rows", "takeaway", "change_point", "reason"],
+      "additionalProperties": false
     },
     "last_run": {
       "oneOf": [

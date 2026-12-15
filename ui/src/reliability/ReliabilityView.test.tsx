@@ -49,19 +49,33 @@ describe("the Run reliability panel with every section", () => {
     const heads = [...html.matchAll(/<h4 class="dagwick-rv-title">([^<]+)<\/h4><span class="dagwick-rv-sub">([^<]+)</g)];
     expect(heads.map((m) => [m[1], m[2]])).toEqual([
       ["Critical path", "tasks that determine run duration · typical run"],
+      ["Duration drift", "what changed the typical run"],
       ["Retry outcomes", "did retrying recover the task?"],
     ]);
   });
 
-  it("puts the critical path in the two-column row, taking the width while duration drift (#171) is pending", () => {
-    expect(FULL.drift.reason).toBe("not_implemented");
+  it("puts the critical path beside duration drift in the two-column row", () => {
     const row = html.slice(html.indexOf('class="dagwick-rv-cols"'), html.indexOf('<div class="dagwick-rv-card"><section class="dagwick-ro"'));
-    expect(count(row, /class="dagwick-rv-card/g)).toBe(1);
-    expect(row).toContain("dagwick-rv-path");
+    expect(count(row, /class="dagwick-rv-card/g)).toBe(2);
+    expect(before(row, "dagwick-rv-path", "dagwick-rv-drift")).toBe(true);
+    // The fixture's runs barely changed: one green line instead of the chart.
+    expect(FULL.drift.stable).toBe(true);
+    expect(row).toContain('<p class="dagwick-drift-stable">Stable · typical run 4m 24s, ±2 % vs the older 5 runs</p>');
+  });
+
+  it("lets a drift row highlight its task in the critical path", () => {
+    const drift = {
+      ...FULL.drift,
+      stable: false,
+      takeaway: null,
+      rows: [{ kind: "task" as const, task_id: "transform_orders", seconds: -5.5, prior_seconds: 105, recent_seconds: 99.5 }],
+    };
+    const html = draw(variant({ drift }));
+    expect(html).toContain('class="dagwick-drift-pick" aria-pressed="false" title="Highlight transform_orders in the critical path"');
   });
 
   it("puts each section in its own card and leaves no empty box", () => {
-    expect(count(html, /class="dagwick-rv-card/g)).toBe(2);
+    expect(count(html, /class="dagwick-rv-card/g)).toBe(3);
     expect(html).not.toMatch(/<div class="dagwick-rv-card[^"]*"><\/div>/);
   });
 
@@ -138,15 +152,20 @@ describe("Run reliability states", () => {
   });
 
   it("hides a section without data and closes up the rest", () => {
-    const noPath = draw(variant({ critical_path: { reason: "no_successful_runs", run_id: null, tasks: [] } }));
-    expect(noPath).not.toContain("dagwick-rv-cols");
+    const noPathData = { critical_path: { reason: "no_successful_runs" as const, run_id: null, tasks: [] } };
+    const noPath = draw(variant(noPathData));
     expect(noPath).not.toContain('aria-label="Critical path"');
-    expect(count(noPath, /class="dagwick-rv-card/g)).toBe(1);
-    expect(before(noPath, "dagwick-rl-strip", 'aria-label="Retry outcomes"')).toBe(true);
+    expect(count(noPath, /class="dagwick-rv-card/g)).toBe(2);
+    expect(noPath).not.toContain("dagwick-drift-pick"); // nothing to highlight in
+
+    const neither = draw(variant({ ...noPathData, drift: { reason: "no_runs", periods: null, rows: [] } }));
+    expect(neither).not.toContain("dagwick-rv-cols");
+    expect(count(neither, /class="dagwick-rv-card/g)).toBe(1);
+    expect(before(neither, "dagwick-rl-strip", 'aria-label="Retry outcomes"')).toBe(true);
 
     const noRetries = draw(variant({ retries: { tasks: [], reason: "no_runs" } }));
     expect(noRetries).not.toContain('aria-label="Retry outcomes"');
-    expect(count(noRetries, /class="dagwick-rv-card/g)).toBe(1);
+    expect(count(noRetries, /class="dagwick-rv-card/g)).toBe(2);
   });
 
   it("keeps the retry outcomes card when no task retried: that is worth saying", () => {
