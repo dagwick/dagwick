@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { summarise } from "./fleetReliability";
-import { Fleet, LevelMark, ReliabilitySummary, RowReliability } from "./FleetView";
+import { Fleet, LevelMark, ReliabilitySummary, RowReliability, sortOptions } from "./FleetView";
 import type { FleetDag, FleetReliability, ReliabilityLevelName } from "./types";
 
 // No browser in these tests: the page reads only the URL's query and builds links against the base URI.
@@ -108,9 +108,19 @@ describe("the fleet page with reliability", () => {
     expect(html.match(/class="dagwick-row-rv"/g)).toHaveLength(FLEET.length);
   });
 
-  it("offers the reliability sorts", () => {
-    expect(html).toContain(">Least reliable</button>");
-    expect(html).toContain(">Most time lost</button>");
+  it("offers the reliability sorts in the Sort menu", () => {
+    expect(sortOptions(true).map((o) => o.label)).toEqual([
+      "Needs care",
+      "Healthiest",
+      "A–Z",
+      "Least reliable",
+      "Most time lost",
+    ]);
+  });
+
+  it("sorts with one menu, not a row of buttons", () => {
+    expect(html).not.toContain("dagwick-seg");
+    expect(text(html)).toContain("Sort: Needs care");
   });
 
   it("still sorts by score first", () => {
@@ -119,9 +129,7 @@ describe("the fleet page with reliability", () => {
   });
 
   it("says reliability doesn't change the grade", () => {
-    expect(text(html)).toContain(
-      "Success rates, reliability and time lost are shown for context and don't change the grade.",
-    );
+    expect(text(html)).toContain("Success rates, reliability and time lost aren't graded.");
   });
 });
 
@@ -135,6 +143,10 @@ describe("the fleet page from an older server", () => {
     expect(html).not.toContain("dagwick-list--rv");
     expect(html).not.toContain("Least reliable");
     expect(html).not.toContain("Most time lost");
+  });
+
+  it("leaves the reliability sorts out of the Sort menu", () => {
+    expect(sortOptions(false).map((o) => o.name)).toEqual(["worst", "best", "name"]);
   });
 });
 
