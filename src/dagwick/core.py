@@ -56,6 +56,25 @@ class Category(str, Enum):
 
 STATUS_CREDIT = {Status.PASS: 1.0, Status.WARN: 0.5, Status.FAIL: 0.0}
 
+# Why a check is SKIP in static mode when the DAG file doesn't show what it needs.
+NOT_VISIBLE = (
+    "Not visible in the source (set outside this file, or computed when the file is parsed)."
+)
+
+
+class NotVisible(Exception):
+    """Static mode: the DAG file doesn't show this value.
+
+    Raised by the static stand-in for a DAG (``dagwick.static``) when a check asks for
+    something it can't read from the source. Not an ``AttributeError`` on purpose, so
+    ``getattr(dag, name, default)`` can't turn "unknown" into the default. ``why`` says
+    why the value isn't known, when there is more to say than :data:`NOT_VISIBLE`.
+    """
+
+    def __init__(self, name: str, why: str | None = None) -> None:
+        super().__init__(name)
+        self.why = why
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -88,6 +107,9 @@ class Context:
     default_deferrable: bool = False
     typical_run_seconds: float | None = None  # median of the DAG's recent successful runs
     today: date | None = None  # the date acks expire against; None: today
+    # Static mode (dagwick check --static): the DAG is a stand-in read from the source
+    # with ast, never imported. A check that can't judge it from the source returns SKIP.
+    static: bool = False
 
 
 @dataclass(frozen=True)
@@ -266,7 +288,12 @@ def _configured_checks(scoring: Scoring) -> list[tuple[CheckSpec, int]]:
 def _run_one(spec: CheckSpec, dag: Any, context: Context) -> Finding:
     try:
         finding = spec.func(dag, context) if spec.wants_context else spec.func(dag)
+    except NotVisible as unknown:
+        return Finding(Status.SKIP, unknown.why or NOT_VISIBLE)
     except Exception:
+        if context.static:  # the stand-in lacks what the check needs: unknown, not broken
+            log.debug("dagwick check %s can't run statically", spec.id, exc_info=True)
+            return Finding(Status.SKIP, NOT_VISIBLE)
         log.exception("dagwick check %s crashed on DAG %s", spec.id, getattr(dag, "dag_id", "?"))
         return Finding(Status.SKIP, "This check could not run on this DAG.")
     if not isinstance(finding, Finding):
