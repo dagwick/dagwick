@@ -23,7 +23,7 @@ function level(name: ReliabilityLevelName, reasons: string[] = ["a reason"]): Re
     level: name,
     label: LABELS[name],
     reasons: reasons.map((text, i) => ({ code: `code_${i}`, text })),
-    thresholds: { reliable_success: 98, unreliable_success: 90, reliable_retry_rate: 2, quiet_days: 7, min_runs: 5 },
+    thresholds: { reliable_success: 98, unreliable_success: 90, reliable_retry_rate: 2, quiet_days: 7, min_runs: 10 },
     reason: name === "not_enough_runs" ? "not_enough_runs" : null,
   };
 }

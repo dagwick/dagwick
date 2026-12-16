@@ -54,13 +54,13 @@ enough runs**. The first rule that matches wins:
 
 | Level | When |
 | --- | --- |
-| Not enough runs | fewer than **5** finished runs in the 30 days |
-| Unreliable | the last finished run failed, **or** under **80 %** of runs succeeded, **or** the data is stale (below) |
+| Not enough runs | fewer than **10** finished runs in the 30 days |
+| Unreliable | the last finished run failed, **or** under **90 %** of runs succeeded, **or** the data is stale (below) |
 | Reliable | at least **98 %** of runs succeeded, **and** under **2 %** of tasks retried, **and** no failed run in the last **7** days |
 | At risk | everything else |
 
 The level comes with its reasons, all the rules that matched ("The last run failed",
-"76.7% of runs succeeded (below 80%)"). For Reliable they are the rules it passed. The
+"86.7% of runs succeeded (below 90%)"). For Reliable they are the rules it passed. The
 panel shows them in the meter's tooltip, and the API returns them as `reasons`, each
 a `code` (`last_run_failed`, `low_success_rate`, `stale`, `success_rate`,
 `retry_rate`, `recent_failure`, `not_enough_runs`) and a `text`.
@@ -77,7 +77,7 @@ Every number in the table is a setting. Set only the ones you want to change:
 
 ```ini
 [dagwick]
-reliability = reliable_success:98, unreliable_success:80, reliable_retry_rate:2, quiet_days:7, min_runs:5
+reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2, quiet_days:7, min_runs:10
 ```
 
 or the environment variable `AIRFLOW__DAGWICK__RELIABILITY` with the same value.
@@ -85,10 +85,10 @@ or the environment variable `AIRFLOW__DAGWICK__RELIABILITY` with the same value.
 | Name | Default | Meaning |
 | --- | --- | --- |
 | `reliable_success` | 98 | Reliable needs at least this success rate (%) |
-| `unreliable_success` | 80 | Unreliable below this success rate (%) |
+| `unreliable_success` | 90 | Unreliable below this success rate (%) |
 | `reliable_retry_rate` | 2 | Reliable needs a retry rate below this (%) |
 | `quiet_days` | 7 | Reliable needs no failed run in this many days |
-| `min_runs` | 5 | fewer finished runs than this: Not enough runs |
+| `min_runs` | 10 | fewer finished runs than this: Not enough runs |
 
 The percentages take 0 to 100; `quiet_days` and `min_runs` take whole numbers from 1.
 An unknown name or an invalid value is logged and ignored, and that threshold keeps

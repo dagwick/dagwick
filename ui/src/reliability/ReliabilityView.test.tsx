@@ -128,7 +128,7 @@ describe("Run reliability states", () => {
   it("shows the strip and one line below the minimum runs, the sections hidden", () => {
     const html = draw(variant({ window: { runs: 3 }, level: NOT_ENOUGH }));
     expect(html).toContain('dagwick-rl-level-text dagwick-rl--muted">Not enough runs<');
-    expect(html).toContain("Run reliability appears after 5 finished runs.");
+    expect(html).toContain("Run reliability appears after 10 finished runs.");
     expect(html).not.toContain("dagwick-rv-card");
     expect(html).not.toContain("dagwick-rv-cols");
   });

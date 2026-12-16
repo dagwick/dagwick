@@ -497,7 +497,7 @@ def test_totals_count_every_run_past_the_records(schema):
     assert (summary["succeeded"], summary["failed"], summary["success_rate"]) == (850, 150, 85.0)
     assert summary["retry_rate"] == 5.0
     assert summary["last_failure"]["run_id"] == "r900"
-    assert result["level"]["level"] == "at_risk"  # 85 %: under 98, not under 80
+    assert result["level"]["level"] == "unreliable"  # 85 %: under 90
 
 
 def test_totals_counted_with_other_quiet_days_recount_the_recent_failures():

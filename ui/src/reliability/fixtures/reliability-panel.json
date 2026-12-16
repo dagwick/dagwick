@@ -33,10 +33,10 @@
     ],
     "thresholds": {
       "reliable_success": 98.0,
-      "unreliable_success": 80.0,
+      "unreliable_success": 90.0,
       "reliable_retry_rate": 2.0,
       "quiet_days": 7,
-      "min_runs": 5
+      "min_runs": 10
     },
     "reason": null
   },

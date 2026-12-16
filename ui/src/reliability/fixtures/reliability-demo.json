@@ -15,28 +15,20 @@
     "paused": false
   },
   "level": {
-    "level": "at_risk",
-    "label": "At risk",
+    "level": "unreliable",
+    "label": "Unreliable",
     "reasons": [
       {
-        "code": "success_rate",
-        "text": "83.3% of runs succeeded (reliable needs 98%)"
-      },
-      {
-        "code": "retry_rate",
-        "text": "3.6% of tasks retried"
-      },
-      {
-        "code": "recent_failure",
-        "text": "7 failed runs in the last 7 days"
+        "code": "low_success_rate",
+        "text": "83.3% of runs succeeded (below 90%)"
       }
     ],
     "thresholds": {
       "reliable_success": 98.0,
-      "unreliable_success": 80.0,
+      "unreliable_success": 90.0,
       "reliable_retry_rate": 2.0,
       "quiet_days": 7,
-      "min_runs": 5
+      "min_runs": 10
     },
     "reason": null
   },
