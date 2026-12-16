@@ -12,6 +12,7 @@ from pathlib import Path
 from textwrap import dedent
 
 import pytest
+from conftest import needs_airflow
 
 from dagwick import baseline, cli
 from dagwick.baseline import Baseline, BaselineError
@@ -19,6 +20,8 @@ from dagwick.baseline import Baseline, BaselineError
 HERE = Path(__file__).parent
 ROOT = HERE.parent
 BASELINE = "dagwick-baseline.json"
+# Full mode needs Airflow 3.1+: CI also runs these tests without Airflow and on Airflow 2.
+MODES = [(("--static",), "static"), pytest.param((), "full", marks=needs_airflow)]
 
 SALES = """\
 from datetime import datetime
@@ -51,7 +54,8 @@ def repo(tmp_path, monkeypatch):
 
 @pytest.fixture(scope="module")
 def check_schema():
-    import jsonschema  # installed with Airflow in the dev environment
+    # Installed with Airflow in the dev environment; CI installs it without Airflow too.
+    jsonschema = pytest.importorskip("jsonschema")
 
     document = json.loads((HERE / "schemas" / "check.json").read_text(encoding="utf-8"))
     validator = jsonschema.validators.validator_for(document)
@@ -61,7 +65,7 @@ def check_schema():
 
 @pytest.fixture(scope="module")
 def sarif_schema():
-    import jsonschema
+    jsonschema = pytest.importorskip("jsonschema")
 
     schema = json.loads((HERE / "schemas" / "sarif-2.1.0.json").read_text(encoding="utf-8"))
     return jsonschema.validators.validator_for(schema)(schema)
@@ -125,6 +129,7 @@ def test_a_static_run_without_dags_still_says_static(tmp_path):
     assert out.splitlines()[-1] == "0 DAGs checked (static mode)"
 
 
+@needs_airflow
 def test_full_mode_text_is_unchanged(repo):
     code, out, _err = run("dags")
     assert code == cli.OK
@@ -137,7 +142,7 @@ def test_full_mode_text_is_unchanged(repo):
 # --- JSON -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("args", "mode"), [(("--static",), "static"), ((), "full")])
+@pytest.mark.parametrize(("args", "mode"), MODES)
 def test_json_has_the_mode_and_the_checks_run(repo, check_schema, args, mode):
     code, out, _err = run(*args, "dags", "--json")
     assert code == cli.OK
@@ -150,7 +155,7 @@ def test_json_has_the_mode_and_the_checks_run(repo, check_schema, args, mode):
     assert ("no_dag_found" in data) is (mode == "static")
 
 
-@pytest.mark.parametrize("args", [("--static",), ()])
+@pytest.mark.parametrize("args", [("--static",), pytest.param((), marks=needs_airflow)])
 def test_json_with_a_baseline_matches_the_schema(repo, check_schema, args):
     assert run(*args, "dags", "--write-baseline", BASELINE)[0] == cli.OK
     Path("dags/sales.py").write_text(SALES.replace('"load"', '"Load-Step"'))
@@ -161,7 +166,7 @@ def test_json_with_a_baseline_matches_the_schema(repo, check_schema, args):
 
 
 def test_the_schema_rejects_a_report_without_a_mode(repo, check_schema):
-    import jsonschema
+    jsonschema = pytest.importorskip("jsonschema")
 
     data = json.loads(run("--static", "dags", "--json")[1])
     del data["dags"][0]["mode"]
@@ -186,12 +191,14 @@ def test_github_titles_say_static_mode(repo):
     assert all(t.endswith("%2C static mode") for t in titles)
 
 
+@needs_airflow
 def test_github_titles_in_full_mode_are_unchanged(repo):
     _code, out, _err = run("dags", "--format", "github")
     titles = _titles(out)
     assert titles and not any("static" in t for t in titles)
 
 
+@needs_airflow
 def test_sarif_run_says_static_mode_and_keeps_the_rule_codes(repo, sarif_schema):
     _code, static_out, _err = run("--static", "dags", "--format", "sarif")
     _code, full_out, _err = run("dags", "--format", "sarif")
@@ -211,7 +218,7 @@ def test_sarif_run_says_static_mode_and_keeps_the_rule_codes(repo, sarif_schema)
 # --- baselines --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("args", "mode"), [(("--static",), "static"), ((), "full")])
+@pytest.mark.parametrize(("args", "mode"), MODES)
 def test_the_baseline_records_the_mode(repo, args, mode):
     assert run(*args, "dags", "--write-baseline", BASELINE)[0] == cli.OK
     assert json.loads(Path(BASELINE).read_text())["mode"] == mode
@@ -223,7 +230,10 @@ def test_the_baseline_records_the_mode(repo, args, mode):
 
 @pytest.mark.parametrize(
     ("written_with", "checked_with", "hint"),
-    [((), ("--static",), "run without --static"), (("--static",), (), "run with --static")],
+    [
+        pytest.param((), ("--static",), "run without --static", marks=needs_airflow),
+        (("--static",), (), "run with --static"),
+    ],
 )
 def test_comparing_static_and_full_exits_2(repo, monkeypatch, written_with, checked_with, hint):
     assert run(*written_with, "dags", "--write-baseline", BASELINE)[0] == cli.OK
@@ -237,7 +247,8 @@ def test_comparing_static_and_full_exits_2(repo, monkeypatch, written_with, chec
 
 
 @pytest.mark.parametrize(
-    ("written_with", "checked_with"), [((), ("--static",)), (("--static",), ())]
+    ("written_with", "checked_with"),
+    [pytest.param((), ("--static",), marks=needs_airflow), (("--static",), ())],
 )
 def test_write_baseline_does_not_mix_modes(repo, monkeypatch, written_with, checked_with):
     assert run(*written_with, "dags", "--write-baseline", BASELINE)[0] == cli.OK
