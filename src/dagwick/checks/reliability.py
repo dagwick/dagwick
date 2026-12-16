@@ -198,6 +198,12 @@ def _duration(seconds: float) -> str:
     ),
 )
 def deadline_alerts(dag: Any, context: Context) -> Finding:
+    if context.static:
+        return Finding(
+            Status.SKIP,
+            "Static mode doesn't check deadline alerts: they are an Airflow 3.1+ feature, "
+            "read from the loaded DAG.",
+        )
     # Airflow 3.1 keeps DeadlineAlert objects on the DAG. From 3.2 on, a round trip keeps
     # encoded alerts, and the DAG read from the database keeps the ids of its
     # deadline_alert rows. Any of them means an alert is set; no deadline is None.

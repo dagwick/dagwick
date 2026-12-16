@@ -5,7 +5,7 @@ from pathlib import PurePath
 from typing import Any
 
 from dagwick.checks._source import deprecated_imports, parse
-from dagwick.core import Category, Context, Finding, Status, check
+from dagwick.core import NOT_VISIBLE, Category, Context, Finding, Status, check
 
 SNAKE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)*$")  # dots come from task groups
 
@@ -28,7 +28,9 @@ SNAKE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)*$")  # dots come from task groups
     acknowledgeable=True,
     fix="Split the work into smaller tasks so a failure retries only the broken step.",
 )
-def decomposition(dag: Any) -> Finding:
+def decomposition(dag: Any, context: Context | None = None) -> Finding:
+    if context is not None and context.static:  # tasks built in a loop don't show
+        return Finding(Status.SKIP, NOT_VISIBLE)
     n = len(dag.tasks)
     if n >= 2:
         return Finding(Status.PASS, f"{n} tasks.")
@@ -69,7 +71,9 @@ def _neighbours(task: Any) -> set[str]:
     example="extract >> load >> report",
     fix="Connect the task with >> or chain() so it runs in the right order.",
 )
-def isolated_tasks(dag: Any) -> Finding:
+def isolated_tasks(dag: Any, context: Context | None = None) -> Finding:
+    if context is not None and context.static:  # the edges aren't read from the source
+        return Finding(Status.SKIP, NOT_VISIBLE)
     tasks = list(dag.tasks)
     if len(tasks) < 2:
         return Finding(Status.SKIP, "Fewer than two tasks, so there is nothing to connect.")
@@ -180,6 +184,12 @@ def file_name(dag: Any, context: Context) -> Finding:
     ),
 )
 def current_imports(dag: Any, context: Context) -> Finding:
+    if context.static:
+        return Finding(
+            Status.SKIP,
+            "Static mode doesn't import Airflow, which lists the deprecated paths. "
+            "Ruff's AIR3 rules check Airflow 2 to 3 imports.",
+        )
     tree = parse(context.source) if context.source else None
     if tree is None:
         return Finding(Status.SKIP, "The DAG's source code is not available.")
