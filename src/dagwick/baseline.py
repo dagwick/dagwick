@@ -15,6 +15,7 @@ The file is JSON with one problem per line, sorted, so it diffs cleanly in revie
 
     {
       "version": 1,
+      "mode": "full",
       "problems": [
         {"dag_id": "sales", "check": "dagrun_timeout", "file": "dags/sales.py"},
         {"dag_id": "sales", "check": "retries", "item": "load", "file": "dags/sales.py"}
@@ -24,6 +25,13 @@ The file is JSON with one problem per line, sorted, so it diffs cleanly in revie
 ``file`` (relative to the baseline) is not part of the match. It tells which
 problems a run looked at: a run on a few files (pre-commit) leaves the other DAGs'
 problems alone, and a run on the whole folder notices DAGs that were deleted.
+
+``mode`` is how the problems were found: ``full`` (the DAGs were loaded by Airflow)
+or ``static`` (``dagwick check --static`` read the source). A static run skips the
+checks the source can't answer, so comparing it with a full baseline would report
+every one of their problems as fixed. Runs and baselines of different modes are
+refused (see :func:`mismatch`). A baseline without ``mode`` predates static mode,
+so it is ``full``.
 """
 
 from __future__ import annotations
@@ -39,6 +47,9 @@ from typing import Any
 from dagwick.lint import Diagnostic
 
 FORMAT = 1  # the file's layout; a baseline from a newer layout is refused, not misread
+FULL = "full"  # the DAGs were loaded by Airflow
+STATIC = "static"  # dagwick check --static read the DAG files' source
+MODES = (FULL, STATIC)
 
 
 class BaselineError(Exception):
@@ -72,10 +83,11 @@ class Baseline:
 
     counts: Counter[Entry] = field(default_factory=Counter)
     files: dict[str, Path] = field(default_factory=dict)  # dag_id -> absolute path
+    mode: str = FULL  # how the problems were found: FULL or STATIC
 
     @classmethod
-    def of(cls, found: Iterable[Diagnostic]) -> Baseline:
-        baseline = cls()
+    def of(cls, found: Iterable[Diagnostic], mode: str = FULL) -> Baseline:
+        baseline = cls(mode=mode)
         for d in found:
             baseline.counts[Entry.of(d)] += 1
             baseline.files.setdefault(d.dag_id, _absolute(d.path))
@@ -169,7 +181,7 @@ def compare(found: Sequence[Diagnostic], baseline: Baseline, scope: Scope) -> Co
 
 def update(previous: Baseline | None, found: Baseline, scope: Scope) -> Baseline:
     """The problems ``found``, plus those ``previous`` knows about DAGs the run didn't cover."""
-    merged = Baseline(found.counts.copy(), dict(found.files))
+    merged = Baseline(found.counts.copy(), dict(found.files), found.mode)
     if previous is None:
         return merged
     for entry, n in previous.counts.items():
@@ -185,8 +197,8 @@ def _is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-def _entries(rows: list[Any], folder: Path, name: str) -> Baseline:
-    baseline = Baseline()
+def _entries(rows: list[Any], folder: Path, name: str, mode: str) -> Baseline:
+    baseline = Baseline(mode=mode)
     for n, row in enumerate(rows, 1):
         if not isinstance(row, dict):
             raise BaselineError(f"{name}: problem {n} is not a JSON object.")
@@ -229,7 +241,10 @@ def loads(text: str, folder: str | os.PathLike[str], name: str = "the baseline")
         if _is_count(version) and version > FORMAT:
             raise BaselineError(f"{name} was written by a newer Dagwick. Upgrade to read it.")
         raise BaselineError(f'{name} is not a Dagwick baseline: its "version" is not {FORMAT}.')
-    return _entries(data["problems"], _absolute(folder), name)
+    mode = data.get("mode", FULL)
+    if mode not in MODES:
+        raise BaselineError(f'{name} has a "mode" that is not "{FULL}" or "{STATIC}".')
+    return _entries(data["problems"], _absolute(folder), name, mode)
 
 
 def _relative(file: Path, folder: Path) -> str:
@@ -266,7 +281,28 @@ def dumps(baseline: Baseline, folder: str | os.PathLike[str]) -> str:
             row["file"] = _relative(file, base)
         rows.append("    " + _json_line(row))
     problems = "[\n" + ",\n".join(rows) + "\n  ]" if rows else "[]"
-    return f'{{\n  "version": {FORMAT},\n  "problems": {problems}\n}}\n'
+    mode = json.dumps(baseline.mode)
+    return f'{{\n  "version": {FORMAT},\n  "mode": {mode},\n  "problems": {problems}\n}}\n'
+
+
+def _run_of(mode: str) -> str:
+    return "a static run (--static)" if mode == STATIC else "a full run (without --static)"
+
+
+def mismatch(baseline: Baseline, mode: str, name: str) -> str | None:
+    """Why a run in ``mode`` can't use ``baseline``, or None when the modes match.
+
+    A static run skips the checks the source can't answer: against a full baseline
+    their problems would all look fixed, and the other way round all look new.
+    """
+    if baseline.mode == mode:
+        return None
+    return (
+        f"{name} was written by {_run_of(baseline.mode)}, but this is {_run_of(mode)}. "
+        "Static and full runs check different things, so they can't share a baseline: "
+        f"run {'with' if baseline.mode == STATIC else 'without'} --static, or write a "
+        "separate baseline for this mode."
+    )
 
 
 def read(path: Path) -> Baseline:

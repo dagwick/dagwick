@@ -1,7 +1,7 @@
 [project]
 name = "dagwick"
 dynamic = ["version"]
-description = "Lint and fix Airflow DAGs: checks for reliable, readable DAGs, automatic fixes, and A–F grades inside the Airflow 3 UI."
+description = "Lint and fix Airflow DAGs: checks for reliable, readable DAGs, automatic fixes, and A–F grades inside the Airflow 3 UI. The CLI also works on Airflow 2, or with no Airflow, in static mode."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -28,7 +28,7 @@ classifiers = [
 ]
 # Intentionally empty: Dagwick runs inside an existing Airflow 3.1+ installation and
 # uses the Airflow (and FastAPI) that is already there. Installing it never pulls in,
-# upgrades or downgrades Airflow.
+# upgrades or downgrades Airflow. `dagwick check --static` needs no Airflow at all.
 dependencies = []
 
 [project.urls]

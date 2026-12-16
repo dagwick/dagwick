@@ -180,7 +180,7 @@ dagwick fix dags/ --write           # fix what can be fixed safely
 dagwick explain retries             # why a check exists, with bad and good code
 ```
 
-- `dagwick check` needs Airflow installed next to it, and it **imports the
+- `dagwick check` needs Airflow 3.1+ installed next to it, and it **imports the
   DAG files**, so their top-level code runs, as in Airflow's DAG processor.
   The Airflow plugin itself never runs DAG code.
 - `dagwick fix` never imports or runs the files. It moves deprecated imports
@@ -202,14 +202,44 @@ pre-commit:
       args: [--min-grade, C]   # default: D
 ```
 
-The hooks use `language: system`, so run pre-commit where Airflow and Dagwick
-are installed. **[Lint and fix your DAGs](https://github.com/dagwick/dagwick/blob/main/docs/linting.md)**
+The `dagwick` and `dagwick-fix` hooks use `language: system`, so run
+pre-commit where Airflow and Dagwick are installed.
+
+### On Airflow 2, or no Airflow in CI?
+
+Use static mode. It reads the DAG files without importing them or Airflow, so
+it needs nothing but Dagwick and works the same on Airflow 2:
+
+```bash
+pip install dagwick
+dagwick check --static dags/ --min-grade C
+```
+
+It runs the checks the file can answer (secrets, retries, timeouts, alerts,
+owner, docs, tags, ...) and skips, never fails, what it can't see, like a
+value imported from another module. Each grade says how many checks ran:
+`A  95.0  my_dag  (dags/my_dag.py)  static, 17 of 24 checks`. In pre-commit,
+use the `dagwick-static` hook: pre-commit installs Dagwick for it.
+
+```yaml
+- repo: https://github.com/dagwick/dagwick
+  rev: v0.5.0
+  hooks:
+    - id: dagwick-static
+      args: [--min-grade, C]   # default: D
+```
+
+Without `--static`, `dagwick check` on Airflow 2 exits with status 2 and
+suggests it. [What static mode can and can't see](https://github.com/dagwick/dagwick/blob/main/docs/linting.md#static-mode-airflow-2-or-no-airflow).
+
+**[Lint and fix your DAGs](https://github.com/dagwick/dagwick/blob/main/docs/linting.md)**
 has everything else: exit codes, a GitHub Actions workflow, how to adopt it in
 an existing repository, and how it fits next to Ruff's Airflow rules.
 
 ## Requirements
 
-- Apache Airflow 3.1 or newer
+- Apache Airflow 3.1 or newer for the plugin and `dagwick check`
+  (`dagwick check --static` needs no Airflow, and works on Airflow 2)
 - Python 3.10 – 3.15
 
 Dagwick has no dependencies of its own, so installing it never changes your
