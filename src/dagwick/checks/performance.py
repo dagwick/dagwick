@@ -50,6 +50,10 @@ def parse_status(seconds: float | None) -> Status:
     ),
 )
 def parse_time(dag: Any, context: Context) -> Finding:
+    if context.static:
+        return Finding(
+            Status.SKIP, "Static mode never runs the file, so its parse time is not known."
+        )
     status = parse_status(context.parse_seconds)
     if status is Status.SKIP:
         return Finding(Status.SKIP, "The file's parse time is not known yet.")
@@ -131,6 +135,12 @@ def _minutes(seconds: float) -> str:
     ),
 )
 def sensor_slots(dag: Any, context: Context) -> Finding:
+    if context.static:
+        return Finding(
+            Status.SKIP,
+            "Static mode can't tell which tasks are sensors: that needs their classes, "
+            "which come from importing the file.",
+        )
     sensors = context.sensor_tasks
     if sensors is None:
         return Finding(Status.SKIP, "Which tasks are sensors is not known.")
