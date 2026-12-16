@@ -47,6 +47,16 @@ All notable changes to this project are documented here. The format follows
   baseline without a mode is from a full run. The new pre-commit hook
   `dagwick-static` runs `dagwick check --static` with `language: python`, so
   pre-commit installs Dagwick and no Airflow is needed.
+- **Static mode is tested where its users are, and documented** (#197, part of
+  #193). CI runs the static tests, `dagwick check --static` on the demo DAGs and
+  `dagwick check` without the flag (exit 2 with the hint) with no Airflow
+  installed and on Airflow 2.10 and 2.11, next to the Airflow 3 matrix. A test
+  runs the static path with `airflow` blocked in `sys.modules` and fails on any
+  attempt to import it, even one that is caught. The README has an "On Airflow
+  2, or no Airflow in CI?" section; `docs/linting.md` has a static mode section
+  (what it can and can't see, which checks run, why a missing `schedule` or
+  `catchup` is SKIP) and how it pairs with Ruff's `AIR` rules on Airflow 2. The
+  PyPI description says the CLI works on Airflow 2 in static mode.
 - **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
   Run health next to the score and answers two questions: can I rely on this
   DAG, and where do its runs lose time? From the top: the summary strip with
