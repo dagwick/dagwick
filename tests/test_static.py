@@ -11,10 +11,10 @@ import subprocess
 import sys
 from pathlib import Path
 from textwrap import dedent
+from types import SimpleNamespace
 
 import pytest
-from airflow.exceptions import SerializationError
-from conftest import DAGS
+from conftest import DAGS, needs_airflow
 
 from dagwick import cli, static
 from dagwick.core import NOT_VISIBLE, Category, Context, NotVisible, check, score_dag
@@ -524,6 +524,8 @@ def test_a_check_that_crashes_on_the_stand_in_is_skip_in_static_mode_only(monkey
 
 
 def _airflow_example_dags() -> list[Path]:
+    if not cli.can_load_dags():
+        return []
     spec = importlib.util.find_spec("airflow.example_dags")
     if spec is None or not spec.submodule_search_locations:
         return []
@@ -546,6 +548,7 @@ def _cases() -> list:
     return cases
 
 
+@needs_airflow
 @pytest.mark.parametrize(("kind", "case"), _cases())
 def test_a_static_result_is_the_loaded_one_or_skip(tmp_path, kind, case):
     """Static mode on the same file: every check gives the loaded DAG's status, or SKIP.
@@ -558,6 +561,8 @@ def test_a_static_result_is_the_loaded_one_or_skip(tmp_path, kind, case):
     else:
         source = (GOLDEN if kind == "golden" else LITERAL_GOLDEN)[case]
         file = write(tmp_path, source, case)
+    from airflow.exceptions import SerializationError
+
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             scored, _errors = cli.load([file])
@@ -604,7 +609,10 @@ def test_the_source_checks_on_the_golden_dags(golden):
     assert statuses(reports["second_dag"])["naming"] == "pass"
 
 
+@needs_airflow
 def test_most_airflow_example_dags_are_compared():
+    from airflow.exceptions import SerializationError
+
     files = _example_files()
     if len(files) < 20:
         pytest.skip("this Airflow doesn't ship its example DAGs")
@@ -759,9 +767,8 @@ def test_without_static_and_without_airflow_the_hint_exits_2(golden, monkeypatch
     [("2.10.5", False), ("3.0.6", False), ("3.1.0", True), ("3.4.0.dev0", True), ("dev", True)],
 )
 def test_full_mode_needs_airflow_3_1(golden, monkeypatch, version, loads):
-    import airflow
-
-    monkeypatch.setattr(airflow, "__version__", version)
+    # A stand-in Airflow, so this runs with any Airflow installed or none.
+    monkeypatch.setitem(sys.modules, "airflow", SimpleNamespace(__version__=version))
     assert cli.can_load_dags() is loads
     if not loads:
         code, _out, err = run("check", str(golden / "with_dag.py"))
@@ -769,33 +776,52 @@ def test_full_mode_needs_airflow_3_1(golden, monkeypatch, version, loads):
 
 
 NO_AIRFLOW = """
-import importlib.abc, sys
+import builtins, importlib, sys
 
-class Block(importlib.abc.MetaPathFinder):
-    def find_spec(self, name, path=None, target=None):
+# None in sys.modules makes any "import airflow..." raise ImportError, and every
+# attempt is noted, so even an import that the code catches and ignores fails the test.
+tried = []
+
+def watch(real):
+    def watched(name, *args, **kwargs):
         if name == "airflow" or name.startswith("airflow."):
-            raise ImportError("airflow is blocked in this test")
+            tried.append(name)
+        return real(name, *args, **kwargs)
+    return watched
 
-sys.meta_path.insert(0, Block())
+builtins.__import__ = watch(builtins.__import__)
+importlib.import_module = watch(importlib.import_module)
+sys.modules["airflow"] = None
 from dagwick.cli import main
-code = main(["check", "--static", *sys.argv[1:]])
-assert not [m for m in sys.modules if m == "airflow" or m.startswith("airflow.")]
+code = main(sys.argv[1:])
+assert not tried, f"tried to import {sorted(set(tried))}"
 sys.exit(code)
 """
+
+
+def without_airflow(*args: str) -> subprocess.CompletedProcess[str]:
+    """Run the dagwick command line with airflow blocked in sys.modules."""
+    return subprocess.run(
+        [sys.executable, "-c", NO_AIRFLOW, *args], capture_output=True, text=True, check=False
+    )
 
 
 @pytest.mark.parametrize("fmt", ["text", "json", "github", "sarif"])
 def test_the_static_path_never_imports_airflow(golden, tmp_path, fmt):
     baseline = tmp_path / "baseline.json"
-    args = [str(golden), "--format", fmt, "--write-baseline", str(baseline)]
-    done = subprocess.run(
-        [sys.executable, "-c", NO_AIRFLOW, *args], capture_output=True, text=True, check=False
-    )
+    cfg = tmp_path / "airflow.cfg"
+    cfg.write_text("[dagwick]\ndisabled_checks = naming\n")
+    args = ["check", "--static", str(golden), "--format", fmt, "--config", str(cfg)]
+    done = without_airflow(*args, "--write-baseline", str(baseline))
     assert done.returncode == cli.OK, done.stderr
-    done = subprocess.run(
-        [sys.executable, "-c", NO_AIRFLOW, str(golden), "--baseline", str(baseline)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    done = without_airflow(*args, "--baseline", str(baseline), "--min-grade", "F")
     assert done.returncode == cli.OK, done.stderr + done.stdout
+
+
+def test_the_no_airflow_guard_notices_a_caught_import(golden):
+    """Without --static, Dagwick tries "import airflow" (and catches the error to show the
+    hint): the guard above must notice that, or it would prove nothing."""
+    done = without_airflow("check", str(golden))
+    assert done.returncode != cli.OK
+    assert cli.NEEDS_AIRFLOW in done.stderr
+    assert "tried to import ['airflow']" in done.stderr
