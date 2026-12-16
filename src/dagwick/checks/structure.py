@@ -5,7 +5,7 @@ from pathlib import PurePath
 from typing import Any
 
 from dagwick.checks._source import deprecated_imports, parse
-from dagwick.core import NOT_VISIBLE, Category, Context, Finding, Status, check
+from dagwick.core import Category, Context, Finding, NotVisible, Status, check
 
 SNAKE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)*$")  # dots come from task groups
 
@@ -28,9 +28,7 @@ SNAKE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)*$")  # dots come from task groups
     acknowledgeable=True,
     fix="Split the work into smaller tasks so a failure retries only the broken step.",
 )
-def decomposition(dag: Any, context: Context | None = None) -> Finding:
-    if context is not None and context.static:  # tasks built in a loop don't show
-        return Finding(Status.SKIP, NOT_VISIBLE)
+def decomposition(dag: Any) -> Finding:
     n = len(dag.tasks)
     if n >= 2:
         return Finding(Status.PASS, f"{n} tasks.")
@@ -71,9 +69,7 @@ def _neighbours(task: Any) -> set[str]:
     example="extract >> load >> report",
     fix="Connect the task with >> or chain() so it runs in the right order.",
 )
-def isolated_tasks(dag: Any, context: Context | None = None) -> Finding:
-    if context is not None and context.static:  # the edges aren't read from the source
-        return Finding(Status.SKIP, NOT_VISIBLE)
+def isolated_tasks(dag: Any) -> Finding:
     tasks = list(dag.tasks)
     if len(tasks) < 2:
         return Finding(Status.SKIP, "Fewer than two tasks, so there is nothing to connect.")
@@ -123,9 +119,15 @@ def isolated_tasks(dag: Any, context: Context | None = None) -> Finding:
     fix="Use snake_case for dag_id and task_ids.",
 )
 def naming(dag: Any) -> Finding:
-    bad = [t.task_id for t in dag.tasks if not SNAKE.match(t.task_id)]
+    try:
+        tasks, unseen = list(dag.tasks), None
+    except NotVisible as exc:  # static mode: judge the tasks the source shows
+        tasks, unseen = list(dag.visible_tasks), exc
+    bad = [t.task_id for t in tasks if not SNAKE.match(t.task_id)]
     if not SNAKE.match(dag.dag_id):
         bad.insert(0, dag.dag_id)
+    if not bad and unseen is not None:
+        raise unseen  # a task the source doesn't show may not be snake_case
     if not bad:
         return Finding(Status.PASS, "dag_id and task_ids are snake_case.")
     noun = "name is" if len(bad) == 1 else "names are"
