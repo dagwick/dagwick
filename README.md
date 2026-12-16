@@ -202,8 +202,10 @@ pre-commit:
       args: [--min-grade, C]   # default: D
 ```
 
-The hooks use `language: system`, so run pre-commit where Airflow and Dagwick
-are installed. **[Lint and fix your DAGs](https://github.com/dagwick/dagwick/blob/main/docs/linting.md)**
+The `dagwick` and `dagwick-fix` hooks use `language: system`, so run
+pre-commit where Airflow and Dagwick are installed. Without Airflow, use the `dagwick-static` hook instead of
+`dagwick`: it runs `dagwick check --static`, and pre-commit installs Dagwick
+for it. **[Lint and fix your DAGs](https://github.com/dagwick/dagwick/blob/main/docs/linting.md)**
 has everything else: exit codes, a GitHub Actions workflow, how to adopt it in
 an existing repository, and how it fits next to Ruff's Airflow rules.
 

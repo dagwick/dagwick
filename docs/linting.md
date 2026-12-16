@@ -75,6 +75,21 @@ from `$AIRFLOW_HOME/airflow.cfg` if it exists, or the file given with
 Without `--static`, when Airflow isn't installed or is older than 3.1,
 `dagwick check` exits with status 2 and suggests `--static`.
 
+A static grade is not a full one, so every output says which it is. The text
+output gives each DAG's mode and how many checks ran, and ends the summary with
+`(static mode)`:
+
+```text
+A   95.0  my_dag  (dags/my_dag.py)  static, 17 of 24 checks
+1 DAG checked (static mode)
+```
+
+`--format json` gives each DAG `"mode"` (`"static"` or `"full"`),
+`"checks_run"` (the checks that weren't skipped, which the grade is over) and
+`"checks_total"`. `--format github` adds ", static mode" to each annotation's
+title, and `--format sarif` sets `"mode": "static"` in the run's properties.
+Rule codes are the same in both modes.
+
 Each problem comes with how to fix it. Problems `dagwick fix` can fix are
 marked `[dagwick fix]`, or `[dagwick fix --unsafe-fixes]` when the fix changes
 what the DAG does. In a repository that already has many problems, record them
@@ -141,7 +156,7 @@ says whether one can and when it is fine. See
 | --- | --- | --- | --- |
 | `0` | All DAGs at or above `--min-grade`, and no new problem with `--baseline` (with any `--format`) | Nothing to fix, or `--write` fixed it | Explained |
 | `1` | A DAG is below `--min-grade`, or a problem is not in the `--baseline` | There is something to fix (without `--write`) | |
-| `2` | A file failed to load, the baseline can't be read or written, or Airflow 3.1+ isn't installed (without `--static`) | A file couldn't be read or parsed | Unknown check |
+| `2` | A file failed to load, the baseline can't be read or written or is from the other mode (static or full), or Airflow 3.1+ isn't installed (without `--static`) | A file couldn't be read or parsed | Unknown check |
 
 ## pre-commit
 
@@ -154,10 +169,24 @@ says whether one can and when it is fine. See
       args: [--min-grade, C]   # default: D
 ```
 
-The hooks use `language: system`, so run pre-commit from an environment where
-Airflow and Dagwick are installed. `dagwick-fix` needs Dagwick 0.4.0 or newer.
-In a repository with a [baseline](#adopt-it-in-an-existing-repository), give
-the `dagwick` hook `args: [--baseline, dagwick-baseline.json]` instead.
+The `dagwick` and `dagwick-fix` hooks use `language: system`, so run
+pre-commit from an environment where Airflow and Dagwick are installed.
+`dagwick-fix` needs Dagwick 0.4.0 or newer. In a repository with a
+[baseline](#adopt-it-in-an-existing-repository), give the `dagwick` hook
+`args: [--baseline, dagwick-baseline.json]` instead.
+
+Without Airflow (on Airflow 2, or to keep pre-commit fast), use the
+`dagwick-static` hook instead of `dagwick`. It runs
+`dagwick check --static` with `language: python`, so pre-commit installs
+Dagwick itself and needs nothing else. It needs Dagwick 0.5.0 or newer:
+
+```yaml
+- repo: https://github.com/dagwick/dagwick
+  rev: v0.5.0
+  hooks:
+    - id: dagwick-static   # grade the changed DAG files from their source
+      args: [--min-grade, C]   # default: D
+```
 
 ## GitHub Actions
 
@@ -290,6 +319,14 @@ hook the baseline instead of a grade:
 
 pre-commit passes only the changed files, so only their DAGs are compared.
 `--baseline` needs Dagwick 0.4.0 or newer.
+
+The baseline records whether it was written by a full run or by
+`dagwick check --static` (`"mode"` in the file). A static run skips the checks
+the source can't answer, so it can't use a full baseline, or the other way
+round: every skipped problem would look fixed. `--baseline` and
+`--write-baseline` with a baseline of the other mode exit with status 2 and say
+so. Keep one baseline per mode, for example `dagwick-baseline.json` for CI and
+`dagwick-static-baseline.json` for the `dagwick-static` hook.
 
 Then work through the baseline:
 
