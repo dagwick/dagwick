@@ -149,6 +149,64 @@ def render(
     print(summary, file=out)
 
 
+def render_acks(
+    found: list[output.AckEntry],
+    reports: list[dict[str, Any]],
+    errors: dict[str, str],
+    minimum: str | None,
+    out: TextIO,
+) -> None:
+    """``--only-acks``: each DAG's acknowledged checks and expired acks, then a summary.
+
+    A DAG without one is left out, unless it is below ``minimum``, so the output still
+    says why the command failed.
+    """
+    for file, error in sorted(errors.items()):
+        last = error.strip().splitlines()[-1] if error.strip() else "import error"
+        print(f"ERROR  {file}\n       {last}", file=out)
+    by_dag: dict[str, list[output.AckEntry]] = {}
+    for a in found:
+        by_dag.setdefault(a.dag_id, []).append(a)
+    for r in sorted(reports, key=lambda r: (r["score"], r["dag_id"])):
+        acks = by_dag.get(r["dag_id"], [])
+        if not acks and not below(r["grade"], minimum):
+            continue
+        flag = "  <- below " + minimum if below(r["grade"], minimum) else ""
+        print(f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){flag}", file=out)
+        for a in acks:
+            icon = ICON.get(a.check["status"], "!") if a.expired else "~"
+            where = f" (line {a.line})" if a.line else ""
+            print(f"       {icon} {a.check['title']}: {a.summary}{where}", file=out)
+    acked = sum(not a.expired for a in found)
+    expired = len(found) - acked
+    summary = f"{_plural(len(reports), 'DAG')} checked, {_plural(acked, 'acknowledged check')}"
+    summary += f", {_plural(expired, 'expired ack')}"
+    if minimum:
+        summary += f", {sum(below(r['grade'], minimum) for r in reports)} below grade {minimum}"
+    if errors:
+        summary += f", {len(errors)} file{'s' if len(errors) != 1 else ''} failed to load"
+    print(summary, file=out)
+
+
+def ack_json(found: list[output.AckEntry], reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``--only-acks --format json``: the DAGs with an ack, each with only those checks.
+
+    The score and counts are the DAG's own; each check has ``ack_line``, the line of
+    its ``# dagwick: ack`` comment (null when it can't be found).
+    """
+    lines = {(a.dag_id, a.check["id"]): a.line for a in found}
+    dags = []
+    for r in reports:
+        checks = [
+            {**c, "ack_line": lines[r["dag_id"], c["id"]]}
+            for c in r["checks"]
+            if (r["dag_id"], c["id"]) in lines
+        ]
+        if checks:
+            dags.append({**r, "checks": checks})
+    return dags
+
+
 def fixable_hint(check_id: str) -> str:
     """Tell the reader when `dagwick fix` can fix a check."""
     from dagwick.fix import FIXERS
@@ -474,6 +532,15 @@ def build_parser() -> argparse.ArgumentParser:
             "DAGs this run did not check is kept"
         ),
     )
+    baselines.add_argument(
+        "--only-acks",
+        action="store_true",
+        help=(
+            "list only the acknowledged checks and the expired acks, with their reasons, "
+            "end dates and comment lines, to review them; the score and exit status do "
+            "not change"
+        ),
+    )
     explain = sub.add_parser(
         "explain",
         help="explain why a check exists and how to fix it",
@@ -539,6 +606,9 @@ def _report(
     """Print the report in ``args.format``; with ``--baseline``, only the new problems."""
     from dagwick.output import github_notice
 
+    if args.only_acks:
+        _report_acks(args, reports, errors, out)
+        return
     fixed = fixed_lines(compared.fixed, args.baseline) if compared else []
     if args.format == "json":  # the full report, plus which problems are new
         data: dict[str, Any] = {"dags": reports, "import_errors": errors}
@@ -569,6 +639,29 @@ def _report(
             print(DISPUTE_HINT, file=err)
 
 
+def _report_acks(
+    args: argparse.Namespace, reports: list[dict[str, Any]], errors: dict[str, str], out: TextIO
+) -> None:
+    """``--only-acks``: the acknowledged checks and expired acks, in ``args.format``."""
+    from dagwick import output
+    from dagwick.core import registered_checks
+
+    found = output.ack_entries(reports)
+    if args.format == "json":
+        data = {"dags": ack_json(found, reports), "import_errors": errors}
+        json.dump(data, out, indent=2, default=str)
+        out.write("\n")
+    elif args.format == "github":
+        out.write(output.github_acks(found, errors, Path.cwd()))
+    elif args.format == "sarif":
+        specs = {s.id: s for s in registered_checks()}
+        log = output.sarif(reports, [], errors, Path.cwd(), specs, acks=found)
+        json.dump(log, out, indent=2)
+        out.write("\n")
+    else:
+        render_acks(found, reports, errors, args.min_grade, out)
+
+
 def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     from dagwick import baseline
 
@@ -585,7 +678,8 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     with contextlib.redirect_stdout(sys.stderr):
         scored, errors = load(args.paths)
     reports = [report for _, report in scored]
-    needed = known is not None or writing or args.format in ("github", "sarif")
+    machine = args.format in ("github", "sarif") and not args.only_acks
+    needed = known is not None or writing or machine
     found = problems(reports) if needed else []
     scope = baseline.Scope.of(reports, args.paths, errors)
     compared = None
