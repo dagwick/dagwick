@@ -89,7 +89,7 @@ like values written in the DAG file.
   which checks started or stopped passing at each step.
 - **A fleet page** that grades all the DAGs you can see and shows the most
   common issues. **Download CSV** saves the DAGs shown (dag_id, owners, tags,
-  score, grade, failing and warning checks, expired acks, runs and success
+  score, grade, failing, warning and acknowledged checks, expired acks, runs and success
   rate over 30 days, reliability level and time lost). The file is built in your browser from what you are allowed to see.
   To put the same data in a dashboard, see
   [Fleet data in a dashboard](https://github.com/dagwick/dagwick/blob/main/docs/dashboards.md).
@@ -145,6 +145,24 @@ comment.
 - The date must be written `YYYY-MM-DD`. A date Dagwick can't read is shown as
   a warning on the check, and that ack has no end date until you correct it.
 - Dagwick reads the comment from the DAG's source code; it never runs the file.
+
+**Review your acks**, so they don't turn into permanent debt:
+
+- On the fleet page, click the **acknowledged** or **acks expired** figure to
+  list only the DAGs with an ack, or with an expired one. The filter shows as a
+  chip next to grade, issue and search, and **Download CSV** saves only those
+  DAGs (with an `acknowledged_checks` column next to `expired_acks`).
+- On the DAG tab, the **Acknowledged** tab, next to Needs attention, All checks
+  and Passed, lists the acknowledged checks with their reason and end date, and
+  the expired acks.
+- `dagwick check dags/ --only-acks` lists only the acknowledged checks and
+  expired acks, with their reason, end date and the line of the comment, in
+  every `--format` (text, `json`, `github` and `sarif`, where an ack is a
+  suppressed result). It doesn't change the score or the exit status.
+- The API takes an optional `status` filter: `/dagwick/api/score?dag_id=…&status=ack,ack_expired`
+  keeps only those checks (the score and counts stay the DAG's own), and
+  `/dagwick/api/fleet?status=ack` only the DAGs with such a check. The statuses
+  are `pass`, `warn`, `fail`, `skip`, `ack` and `ack_expired`.
 
 **Checks you can acknowledge** (use the id in the comment):
 

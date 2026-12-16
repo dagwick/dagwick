@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Filter by acknowledged checks** (#206), so acks can be reviewed before they
+  turn into permanent debt. On the fleet page, the **acknowledged** and **acks
+  expired** figures are filters (shown as chips next to grade, issue and search,
+  cleared with the owner/tag scope), and **Download CSV** honours them; the CSV
+  gains an `acknowledged_checks` column. The DAG tab has an **Acknowledged** tab
+  listing the acknowledged checks with their reason and end date, and the
+  expired acks. `dagwick check --only-acks` lists only those, with the line of
+  each `# dagwick: ack` comment, in every `--format` (in SARIF an ack is a
+  suppressed result); the score and exit status don't change. `/api/score` and
+  `/api/fleet` take an optional `status` filter (`pass`, `warn`, `fail`, `skip`,
+  `ack`, `ack_expired`; repeat it or separate with commas). An expired ack now
+  keeps its `ack_reason`, so it can be reviewed.
 - **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
   Run health next to the score and answers two questions: can I rely on this
   DAG, and where do its runs lose time? From the top: the summary strip with
