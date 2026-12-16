@@ -22,9 +22,11 @@ you deploy:
 pip install dagwick
 ```
 
-`dagwick check` imports the DAG files, so it needs Airflow and everything your
-DAGs import. `dagwick fix` reads the new import paths from Airflow, so without
-Airflow it fixes everything except imports. `dagwick explain` needs nothing.
+`dagwick check` imports the DAG files, so it needs Airflow 3.1+ and everything
+your DAGs import. `dagwick check --static` only reads the files and needs no
+Airflow, so it also works on Airflow 2. `dagwick fix` reads the new import paths
+from Airflow, so without Airflow it fixes everything except imports.
+`dagwick explain` needs nothing.
 
 ## Check
 
@@ -32,7 +34,22 @@ Airflow it fixes everything except imports. `dagwick explain` needs nothing.
 dagwick check dags/                   # grade every DAG in the folder
 dagwick check dags/ --min-grade C     # exit 1 if any DAG is below C
 dagwick check dags/my_dag.py --json   # the full report as JSON (same as --format json)
+dagwick check --static dags/          # read the files without importing them or Airflow
 ```
+
+`--static` never imports a DAG file or Airflow. It finds the DAGs written in the
+file (`DAG(...)`, `with DAG(...)` and `@dag`, with a literal dag_id) and runs
+the checks the source can answer: `hardcoded_secrets`, `parse_time_variables`,
+`dynamic_start_date`, `file_name` and `naming` (literal task ids only). Every
+other check is skipped, never failed: a value set in another module or computed
+when the file is parsed is "not visible in the source". The grade is over the
+checks that ran. A file whose dag_ids are built when it is parsed (a DAG
+factory) is listed as "no DAG found statically". The `[dagwick]` settings come
+from `$AIRFLOW_HOME/airflow.cfg` if it exists, or the file given with
+`--config`, and `AIRFLOW__DAGWICK__*` environment variables.
+
+Without `--static`, when Airflow isn't installed or is older than 3.1,
+`dagwick check` exits with status 2 and suggests `--static`.
 
 Each problem comes with how to fix it. Problems `dagwick fix` can fix are
 marked `[dagwick fix]`, or `[dagwick fix --unsafe-fixes]` when the fix changes
@@ -100,7 +117,7 @@ says whether one can and when it is fine. See
 | --- | --- | --- | --- |
 | `0` | All DAGs at or above `--min-grade`, and no new problem with `--baseline` (with any `--format`) | Nothing to fix, or `--write` fixed it | Explained |
 | `1` | A DAG is below `--min-grade`, or a problem is not in the `--baseline` | There is something to fix (without `--write`) | |
-| `2` | A file failed to load, or the baseline can't be read or written | A file couldn't be read or parsed | Unknown check |
+| `2` | A file failed to load, the baseline can't be read or written, or Airflow 3.1+ isn't installed (without `--static`) | A file couldn't be read or parsed | Unknown check |
 
 ## pre-commit
 

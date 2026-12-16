@@ -8,6 +8,17 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **`dagwick check --static`: check DAG files without Airflow** (#194, part
+  of #193). It reads the files with `ast` and never imports them or Airflow, so
+  it runs on Airflow 2 and in CI jobs without Airflow. It finds `DAG(...)`,
+  `with DAG(...)` and called `@dag` functions with a literal dag_id, and runs
+  the five checks that read the source: `hardcoded_secrets`,
+  `parse_time_variables`, `dynamic_start_date`, `file_name` and `naming`
+  (literal task ids), with the same result as a loaded DAG. Every other check is
+  SKIP ("Not visible in the source"), never FAIL, and the grade is over the
+  checks that ran, so `--min-grade` works as before. A DAG factory whose
+  dag_ids are built at parse time is listed as "no DAG found statically".
+  `[dagwick]` settings come from `$AIRFLOW_HOME/airflow.cfg` or `--config`.
 - **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
   Run health next to the score and answers two questions: can I rely on this
   DAG, and where do its runs lose time? From the top: the summary strip with
@@ -84,6 +95,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **`dagwick check` without `--static` needs Airflow 3.1+** (#194): when
+  Airflow isn't installed or is older, it exits with status 2 and a one-line
+  hint to use `--static`, instead of a traceback.
 - **Run health is replaced by Run reliability on the DAG tab** (#173). Its
   failing tasks, flaky tasks, run strip and freshness line are covered by the
   reliability level, the summary strip and retry outcomes. `/dagwick/api/health`
