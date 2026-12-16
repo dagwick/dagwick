@@ -6,6 +6,7 @@ import difflib
 import importlib.util
 import json
 import os
+import re
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -30,6 +31,32 @@ USAGE_ERROR = 2  # same code argparse uses for a bad command line
 
 DISPUTE_URL = "https://github.com/dagwick/dagwick/issues/new?template=dispute.yml"
 DISPUTE_HINT = f"Disagree with a check or hit a false positive? Tell us: {DISPUTE_URL}"
+
+NEEDS_AIRFLOW = (
+    "Dagwick needs Airflow 3.1+ to load DAGs. "
+    "Run 'dagwick check --static' to check the source only."
+)
+MIN_AIRFLOW = (3, 1)
+
+
+def airflow_version() -> tuple[int, int] | None:
+    """The installed Airflow's (major, minor); None when Airflow can't be imported.
+
+    An unreadable version string counts as new enough: loading the DAGs then says
+    what is wrong.
+    """
+    try:
+        import airflow
+    except ImportError:
+        return None
+    m = re.match(r"(\d+)\.(\d+)", str(getattr(airflow, "__version__", "")))
+    return (int(m[1]), int(m[2])) if m else MIN_AIRFLOW
+
+
+def can_load_dags() -> bool:
+    """Whether full mode can run: Airflow 3.1+ is installed."""
+    version = airflow_version()
+    return version is not None and version >= MIN_AIRFLOW
 
 
 def _dagbag(path: Path) -> Any:
@@ -112,16 +139,20 @@ def render(
     shown: list[dict[str, Any]] | None = None,
     new: int | None = None,
     known: int = 0,
+    no_dags: Sequence[str] = (),
 ) -> None:
     """Print each DAG's grade and problems, then a summary of all ``reports``.
 
     With ``--baseline``, ``shown`` holds the reports cut down to their new problems
     (see :func:`only_new`), ``new`` counts them and ``known`` counts the problems
-    already in the baseline.
+    already in the baseline. ``no_dags`` lists the files in which ``--static`` found
+    no DAG (a factory that builds its dag_ids when the file is parsed).
     """
     for file, error in sorted(errors.items()):
         last = error.strip().splitlines()[-1] if error.strip() else "import error"
         print(f"ERROR  {file}\n       {last}", file=out)
+    for file in sorted(no_dags):
+        print(f"-      {file}\n       {NO_DAG_FOUND}", file=out)
     for r in sorted(reports if shown is None else shown, key=lambda r: (r["score"], r["dag_id"])):
         flag = "  <- below " + minimum if below(r["grade"], minimum) else ""
         print(f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){flag}", file=out)
@@ -146,7 +177,15 @@ def render(
         summary += f", {expired} expired ack{'s' if expired != 1 else ''}"
     if errors:
         summary += f", {len(errors)} file{'s' if len(errors) != 1 else ''} failed to load"
+    if no_dags:
+        summary += f", no DAG found statically in {_plural(len(no_dags), 'file')}"
     print(summary, file=out)
+
+
+NO_DAG_FOUND = (
+    "no DAG found statically: its dag_ids aren't written in the file "
+    "(a DAG factory?), so --static can't check it"
+)
 
 
 def fixable_hint(check_id: str) -> str:
@@ -436,10 +475,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="score the DAGs in files or folders",
         description=(
             "Score the DAGs in the given files or folders with the same checks as the "
-            "Airflow UI. The DAG files are imported, so their top-level code runs."
+            "Airflow UI. The DAG files are imported, so their top-level code runs; "
+            "this needs Airflow 3.1+. With --static, the files are only read, never "
+            "imported, and Airflow isn't needed."
         ),
     )
     check.add_argument("paths", nargs="+", type=Path, help="DAG files or folders")
+    check.add_argument(
+        "--static",
+        action="store_true",
+        help=(
+            "read the DAG files without importing them or Airflow (works on Airflow 2 "
+            "and without Airflow); checks the source can't answer are skipped"
+        ),
+    )
+    check.add_argument(
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "with --static: the airflow.cfg to read [dagwick] settings from "
+            "(default: $AIRFLOW_HOME/airflow.cfg if it exists)"
+        ),
+    )
     check.add_argument(
         "--min-grade",
         choices=GRADES,
@@ -516,6 +574,12 @@ def main(
     if missing:
         parser.error(f"no such file or folder: {', '.join(missing)}")
 
+    if args.command == "check" and args.config is not None:
+        if not args.static:
+            parser.error("--config only works with --static (Airflow reads its own config)")
+        if not args.config.is_file():
+            parser.error(f"no such config file: {args.config}")
+
     if args.command == "check" and args.json:
         if args.format not in (None, "json"):
             parser.error(f"--json and --format {args.format} can't be used together")
@@ -535,6 +599,7 @@ def _report(
     compared: Comparison | None,
     out: TextIO,
     err: TextIO,
+    no_dags: Sequence[str] = (),
 ) -> None:
     """Print the report in ``args.format``; with ``--baseline``, only the new problems."""
     from dagwick.output import github_notice
@@ -542,6 +607,8 @@ def _report(
     fixed = fixed_lines(compared.fixed, args.baseline) if compared else []
     if args.format == "json":  # the full report, plus which problems are new
         data: dict[str, Any] = {"dags": reports, "import_errors": errors}
+        if args.static:
+            data["no_dag_found"] = sorted(no_dags)
         if compared is not None:
             data["baseline"] = baseline_json(compared, args.baseline)
         json.dump(data, out, indent=2, default=str)
@@ -558,15 +625,46 @@ def _report(
     elif compared is not None:
         shown = only_new(reports, compared.new, args.min_grade)
         new, known = len(compared.new), compared.known
-        render(reports, errors, args.min_grade, out, shown=shown, new=new, known=known)
+        render(
+            reports,
+            errors,
+            args.min_grade,
+            out,
+            shown=shown,
+            new=new,
+            known=known,
+            no_dags=no_dags,
+        )
         for line in fixed:
             print(line, file=out)
         if flagged(shown):
             print(DISPUTE_HINT, file=err)
     else:
-        render(reports, errors, args.min_grade, out)
+        render(reports, errors, args.min_grade, out, no_dags=no_dags)
         if flagged(reports):
             print(DISPUTE_HINT, file=err)
+
+
+def _load_static(
+    args: argparse.Namespace, err: TextIO
+) -> tuple[list[dict[str, Any]], dict[str, str], list[str]] | None:
+    """``--static``: score the DAGs from their source, never importing Airflow.
+
+    Returns the reports, the files that can't be read and the files with no DAG
+    found, or None (after saying why) when the config file can't be read.
+    """
+    import configparser
+
+    from dagwick import settings, static
+
+    config = args.config if args.config is not None else settings.default_config_path()
+    try:
+        scoring = settings.scoring_from_file(config)
+    except (OSError, UnicodeDecodeError, configparser.Error) as exc:
+        print(f"dagwick: can't read the [dagwick] settings in {config}: {exc}", file=err)
+        return None
+    reports, loaded = static.score(args.paths, scoring)
+    return reports, loaded.errors, loaded.no_dags
 
 
 def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -581,17 +679,27 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         print(f"dagwick: {exc}", file=err)
         return USAGE_ERROR
 
-    os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
-    with contextlib.redirect_stdout(sys.stderr):
-        scored, errors = load(args.paths)
-    reports = [report for _, report in scored]
+    no_dags: list[str] = []
+    if args.static:
+        loaded = _load_static(args, err)
+        if loaded is None:
+            return USAGE_ERROR
+        reports, errors, no_dags = loaded
+    elif not can_load_dags():
+        print(NEEDS_AIRFLOW, file=err)
+        return USAGE_ERROR
+    else:
+        os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
+        with contextlib.redirect_stdout(sys.stderr):
+            scored, errors = load(args.paths)
+        reports = [report for _, report in scored]
     needed = known is not None or writing or args.format in ("github", "sarif")
     found = problems(reports) if needed else []
     scope = baseline.Scope.of(reports, args.paths, errors)
     compared = None
     if known is not None:
         compared = baseline.compare([p.diagnostic for p in found], known, scope)
-    _report(args, reports, errors, found, compared, out, err)
+    _report(args, reports, errors, found, compared, out, err, no_dags)
 
     if writing:
         found_now = baseline.Baseline.of(p.diagnostic for p in found)
