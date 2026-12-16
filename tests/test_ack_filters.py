@@ -320,3 +320,27 @@ def test_ack_entries_without_a_readable_file_fall_back_to_the_check_line(acked):
     results = output.sarif([acked], [], {}, Path.cwd(), specs, acks=found)["runs"][0]["results"]
     no_line = next(r for r in results if r["properties"]["check"] == "catchup")
     assert "region" not in no_line["locations"][0]["physicalLocation"]
+
+
+@pytest.mark.parametrize("fmt", ["text", "json", "github", "sarif"])
+def test_only_acks_with_static_says_static_mode(dag_folder, fmt):
+    """--static --only-acks: the acks read from the source, marked as a static run."""
+    code, out = run("check", ".", "--static", "--only-acks", "--format", fmt)
+    assert code == OK
+    if fmt == "text":
+        assert "No surprise backfills: backfills one file per missed day (line 11)" in out
+        assert out.rstrip().endswith("(static mode)")
+    elif fmt == "json":
+        (dag,) = json.loads(out)["dags"]
+        assert dag["mode"] == "static"
+        assert {c["id"]: c["status"] for c in dag["checks"]}["catchup"] == "ack"
+    elif fmt == "github":
+        assert (
+            "title=Dagwick DW402 (catchup) acknowledged%2C static mode::"
+            "ingest: acknowledged: backfills one file per missed day"
+        ) in out
+    else:
+        run_ = json.loads(out)["runs"][0]
+        assert run_["properties"]["mode"] == "static"
+        by_check = {r["properties"]["check"]: r for r in run_["results"]}
+        assert by_check["catchup"]["suppressions"][0]["kind"] == "inSource"

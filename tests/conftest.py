@@ -13,10 +13,20 @@ from types import SimpleNamespace
 
 import pytest
 
-try:
-    from airflow.serialization.serialized_objects import DagSerialization
-except ImportError:
-    from airflow.serialization.serialized_objects import SerializedDAG as DagSerialization
+from dagwick.cli import can_load_dags
+
+# Static mode is tested where its users are: with no Airflow installed and on
+# Airflow 2 (CI runs the static tests there). Everything else needs Airflow 3.1+,
+# so Airflow is only imported when it can load DAGs.
+if can_load_dags():
+    try:
+        from airflow.serialization.serialized_objects import DagSerialization
+    except ImportError:
+        from airflow.serialization.serialized_objects import SerializedDAG as DagSerialization
+
+needs_airflow = pytest.mark.skipif(
+    not can_load_dags(), reason="needs Airflow 3.1+ (static mode is tested without it)"
+)
 
 DAGS = Path(__file__).parent.parent / "dev" / "dags"
 

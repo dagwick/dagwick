@@ -47,6 +47,28 @@ All notable changes to this project are documented here. The format follows
   2 and 3 (`schedule`, `catchup`) are SKIP with a message that says why. A test
   checks every Airflow example DAG, demo DAG and golden fixture: the static
   result is the loaded one or SKIP.
+- **Static mode says so in every output, baseline and hook** (#196, part of
+  #193). The text output shows `static, 17 of 24 checks` after each static
+  grade and ends the summary with `(static mode)`. `--format json` gives each
+  DAG `"mode"` (`"static"` or `"full"`), `"checks_run"` and `"checks_total"`;
+  `tests/schemas/check.json` describes the whole JSON output. `--format github`
+  adds ", static mode" to annotation titles and `--format sarif` sets
+  `"mode": "static"` in the run's properties; rule codes don't change. A
+  baseline records the mode it was written in, and using it in the other mode
+  exits with status 2 instead of reporting every skipped problem as fixed. A
+  baseline without a mode is from a full run. The new pre-commit hook
+  `dagwick-static` runs `dagwick check --static` with `language: python`, so
+  pre-commit installs Dagwick and no Airflow is needed.
+- **Static mode is tested where its users are, and documented** (#197, part of
+  #193). CI runs the static tests, `dagwick check --static` on the demo DAGs and
+  `dagwick check` without the flag (exit 2 with the hint) with no Airflow
+  installed and on Airflow 2.10 and 2.11, next to the Airflow 3 matrix. A test
+  runs the static path with `airflow` blocked in `sys.modules` and fails on any
+  attempt to import it, even one that is caught. The README has an "On Airflow
+  2, or no Airflow in CI?" section; `docs/linting.md` has a static mode section
+  (what it can and can't see, which checks run, why a missing `schedule` or
+  `catchup` is SKIP) and how it pairs with Ruff's `AIR` rules on Airflow 2. The
+  PyPI description says the CLI works on Airflow 2 in static mode.
 - **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
   Run health next to the score and answers two questions: can I rely on this
   DAG, and where do its runs lose time? From the top: the summary strip with

@@ -41,6 +41,19 @@ jobs:
         working-directory: examples/dagwick-pack-example
         run: uv run --locked --project ../.. pytest -q -p no:cacheprovider
 
+      # pre-commit installs Dagwick (no dependencies) into its own virtualenv, so the
+      # hook runs with no Airflow at all, in a repository that has only a DAG file.
+      - name: The dagwick-static pre-commit hook runs without Airflow
+        run: |
+          repo="$(mktemp -d)"
+          mkdir "$repo/dags"
+          cp dev/dags/demo_shining_pipeline.py "$repo/dags/"
+          git -C "$repo" init -q && git -C "$repo" add .
+          cd "$repo"
+          uvx pre-commit try-repo "$GITHUB_WORKSPACE" dagwick-static --all-files --verbose \
+            | tee "$RUNNER_TEMP/dagwick-static.log"
+          grep -q "1 DAG checked, 0 below grade D (static mode)" "$RUNNER_TEMP/dagwick-static.log"
+
       - name: Code compiles on every supported Python (no Airflow install, seconds)
         run: |
           for v in 3.10 3.11 3.12 3.14 3.15; do
@@ -103,3 +116,67 @@ jobs:
 
       - name: Test
         run: .venv/bin/python -m pytest -q
+
+  # Static mode is for teams that can't run Dagwick's full mode: no Airflow in CI, or
+  # Airflow 2. Test it there, with nothing but Dagwick and the test tools installed.
+  static-mode:
+    name: Static mode, ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: no Airflow
+            airflow: ""
+            python: "3.13"
+          - name: Airflow 2.10.5 on Python 3.10
+            airflow: "2.10.5"
+            python: "3.10"
+          - name: Airflow 2.11.2 on Python 3.12
+            airflow: "2.11.2"
+            python: "3.12"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      - name: Install Dagwick (and Airflow ${{ matrix.airflow }} with its constraints)
+        env:
+          AIRFLOW_VERSION: ${{ matrix.airflow }}
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: |
+          uv venv --python "${PYTHON_VERSION}"
+          if [ -z "${AIRFLOW_VERSION}" ]; then
+            uv pip install -e . pytest pytest-cov jsonschema
+            if .venv/bin/python -c "import airflow" 2>/dev/null; then
+              echo "::error::Airflow is installed in the no-Airflow job" && exit 1
+            fi
+          else
+            uv pip install -e . "apache-airflow==${AIRFLOW_VERSION}" pytest pytest-cov \
+              -c "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+          fi
+
+      # Includes the test that fails if anything on the static path imports airflow.
+      # Tests that need a loaded DAG skip here: they run in the jobs above.
+      - name: Static tests
+        run: .venv/bin/python -m pytest -q --no-cov -p no:cacheprovider tests/test_static*.py
+
+      - name: dagwick check --static grades the demo DAGs
+        run: |
+          .venv/bin/dagwick check --static dev/dags/ | tee "$RUNNER_TEMP/static.log"
+          grep -q "^5 DAGs checked, no DAG found statically in 2 files (static mode)$" \
+            "$RUNNER_TEMP/static.log"
+
+      - name: dagwick check without --static exits 2 with the hint
+        run: |
+          code=0
+          .venv/bin/dagwick check dev/dags/ 2> "$RUNNER_TEMP/hint.log" || code=$?
+          cat "$RUNNER_TEMP/hint.log"
+          test "$code" -eq 2
+          grep -qF "Run 'dagwick check --static' to check the source only." "$RUNNER_TEMP/hint.log"

@@ -6,6 +6,14 @@
   language: system
   types: [python]
   require_serial: true
+- id: dagwick-static
+  name: dagwick (static)
+  description: Grade changed Airflow DAG files from their source, without Airflow (pre-commit installs Dagwick), and fail below a minimum grade, or with --baseline on problems that are not in the baseline.
+  entry: dagwick check --static
+  args: [--min-grade, D]
+  language: python
+  types: [python]
+  require_serial: true
 - id: dagwick-fix
   name: dagwick fix
   description: Apply Dagwick's safe fixes to changed Airflow DAG files (the commit stops so you can review them).
