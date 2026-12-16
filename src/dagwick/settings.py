@@ -15,9 +15,12 @@ breaks the plugin.
 
 from __future__ import annotations
 
+import configparser
 import itertools
 import logging
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 log = logging.getLogger(__name__)
 
@@ -176,6 +179,51 @@ def scoring() -> Scoring:
         disabled=parse_disabled_checks(_read("disabled_checks")),
         weights=parse_weights(_read("weights")),
         grades=parse_grades(_read("grades")),
+    )
+
+
+# Static mode (dagwick check --static) never imports Airflow, so it reads [dagwick]
+# straight from an airflow.cfg file instead of airflow.configuration.
+
+SCORING_OPTIONS = ("disabled_checks", "weights", "grades")
+
+
+def default_config_path() -> Path | None:
+    """``$AIRFLOW_HOME/airflow.cfg`` (``~/airflow`` without AIRFLOW_HOME), if it exists."""
+    home = os.environ.get("AIRFLOW_HOME") or os.path.join("~", "airflow")
+    path = Path(home).expanduser() / "airflow.cfg"
+    return path if path.is_file() else None
+
+
+def read_config_file(path: Path | None) -> dict[str, str | None]:
+    """The scoring options of ``[dagwick]`` in ``path``, then ``AIRFLOW__DAGWICK__*``.
+
+    Like Airflow, an environment variable wins over the file. Values are read as
+    written (no interpolation). Raises ``OSError`` or ``configparser.Error`` when the
+    file can't be read.
+    """
+    values: dict[str, str | None] = dict.fromkeys(SCORING_OPTIONS)
+    if path is not None:
+        parser = configparser.ConfigParser(interpolation=None, strict=False)
+        with path.open(encoding="utf-8") as f:
+            parser.read_file(f)
+        if parser.has_section("dagwick"):
+            for option in SCORING_OPTIONS:
+                values[option] = parser.get("dagwick", option, fallback=None)
+    for option in SCORING_OPTIONS:
+        env = os.environ.get(f"AIRFLOW__DAGWICK__{option.upper()}")
+        if env is not None:
+            values[option] = env
+    return values
+
+
+def scoring_from_file(path: Path | None) -> Scoring:
+    """The scoring settings from an airflow.cfg file, without importing Airflow."""
+    values = read_config_file(path)
+    return Scoring(
+        disabled=parse_disabled_checks(values["disabled_checks"]),
+        weights=parse_weights(values["weights"]),
+        grades=parse_grades(values["grades"]),
     )
 
 
