@@ -143,14 +143,19 @@ def test_stale_data_is_unreliable_on_the_fleet_as_on_the_dag_tab(airflow_db):
     assert on_time["hourly"]["level"] != "unreliable"
 
 
-def test_the_window_is_the_dag_tabs_newest_runs(airflow_db, monkeypatch):
-    # The DAG tab reads at most MAX_RUNS runs, newest first: so does the fleet.
+def test_every_run_of_the_window_counts_past_max_runs(airflow_db, monkeypatch):
+    # The DAG tab charts at most MAX_RUNS runs but counts all of them, as the fleet does.
     monkeypatch.setattr(reliability, "MAX_RUNS", 6)
     _seed(airflow_db, "busy", runs=9, failed=(7, 8))  # both failures are older than 6 runs
     fleet = fleet_reliability(["busy"], {"busy": version_facts(_data("busy"), NOW)}, NOW)
     tab, mine = _same_as_the_dag_tab("busy", fleet)
-    assert mine["runs"] == 6
-    assert tab["summary"]["failed"] == 0
+    assert mine["runs"] == 9
+    assert (tab["window"]["runs"], tab["window"]["chart_runs"]) == (9, 6)
+    assert tab["window"]["truncated"]
+    summary = tab["summary"]
+    assert (summary["succeeded"], summary["failed"]) == (7, 2)
+    assert summary["last_failure"] is not None  # older than the charted runs, still found
+    assert summary["tasks_finished"] > 0
 
 
 def test_a_dag_without_runs_has_not_enough_runs(airflow_db):

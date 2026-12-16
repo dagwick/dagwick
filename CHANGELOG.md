@@ -95,19 +95,21 @@ All notable changes to this project are documented here. The format follows
   means, how it is worked out, the level's rules and settings, and the limits.
 - **Run reliability data and endpoint** (#167). `GET /dagwick/api/reliability?dag_id=…`
   returns the data the coming Run reliability panel (#165) is built on: the
-  finished runs of the last 30 days (at most 500) with their task counts, every
+  finished runs of the last 30 days (the newest 500 as records, with every run of
+  the window counted for the summary and the level) with their task counts, every
   try of the last 60 runs (earlier tries included), and the task graph of each
   DAG version they used. Same permissions as `/health` (DAG Runs and Task
-  Instances), read-only, at most four queries, and not part of the score.
+  Instances), read-only, at most four queries (eight for a DAG with more than 500
+  runs in the window), and not part of the score.
   `/health` is unchanged.
 - **Reliability level and the summary strip** (#169). The reliability response's
   `level` says whether a DAG can be relied on: Reliable, At risk, Unreliable, or
   Not enough runs (fewer than 5 finished runs), with machine-readable reasons
   ("1 failed run in the last 7 days"). The last run failing, a success rate
-  below 90 % or stale data (last success older than two schedule intervals;
+  below 80 % or stale data (last success older than two schedule intervals;
   never for DAGs without a schedule) make it Unreliable; 98 %+ success, under
   2 % retried tasks and no failure in 7 days make it Reliable. Thresholds are
-  set with `[dagwick] reliability = reliable_success:98, unreliable_success:90,
+  set with `[dagwick] reliability = reliable_success:98, unreliable_success:80,
   reliable_retry_rate:2, quiet_days:7, min_runs:5` (or
   `AIRFLOW__DAGWICK__RELIABILITY`); invalid values are logged and ignored. A new
   summary strip component shows the level as a three-step meter with the

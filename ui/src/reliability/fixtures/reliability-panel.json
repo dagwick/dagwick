@@ -2,6 +2,7 @@
   "window": {
     "days": 30,
     "runs": 10,
+    "chart_runs": 10,
     "detail_runs": 10,
     "truncated": false,
     "generated_at": "2026-12-01T06:00:00+00:00",
@@ -32,7 +33,7 @@
     ],
     "thresholds": {
       "reliable_success": 98.0,
-      "unreliable_success": 90.0,
+      "unreliable_success": 80.0,
       "reliable_retry_rate": 2.0,
       "quiet_days": 7,
       "min_runs": 5

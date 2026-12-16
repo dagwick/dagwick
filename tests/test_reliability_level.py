@@ -64,14 +64,14 @@ CASES = {
     ),
     "5 runs: enough": (runs("sssss"), None, "reliable", None),
     "last run failed": (runs("f" + "s" * 49), None, "unreliable", ["last_run_failed"]),
-    "success rate below 90%": (
-        old_failures(89, 11),
+    "success rate below 80%": (
+        old_failures(79, 21),
         None,
         "unreliable",
         ["low_success_rate"],
     ),
-    "success rate exactly 90%: not unreliable": (
-        old_failures(90, 10),
+    "success rate exactly 80%: not unreliable": (
+        old_failures(80, 20),
         None,
         "at_risk",
         ["success_rate"],
@@ -295,7 +295,7 @@ def test_valid_entries_survive_an_invalid_one(caplog):
 
 def test_success_thresholds_out_of_order_fall_back(caplog):
     result = parse_reliability("reliable_success:85, unreliable_success:95, min_runs:3")
-    assert result["reliable_success"] == 98 and result["unreliable_success"] == 90
+    assert result["reliable_success"] == 98 and result["unreliable_success"] == 80
     assert result["min_runs"] == 3
     assert "using the defaults" in caplog.text
 

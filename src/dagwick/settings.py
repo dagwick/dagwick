@@ -5,7 +5,7 @@
     disabled_checks = file_name, naming       # check ids left out of every score
     weights = retries:20, tags:2              # check id:points (positive whole numbers)
     grades = A:90, B:75, C:60, D:40           # lowest score for each grade
-    reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2,
+    reliability = reliable_success:98, unreliable_success:80, reliable_retry_rate:2,
                   quiet_days:7, min_runs:5    # Run reliability level (never scored)
 
 Each value can also be set with an env var, for example AIRFLOW__DAGWICK__WEIGHTS.
@@ -230,7 +230,7 @@ def scoring_from_file(path: Path | None) -> Scoring:
 # The Run reliability level (#169): never part of the score.
 DEFAULT_RELIABILITY: dict[str, float] = {
     "reliable_success": 98.0,  # reliable at or above this success rate (%)
-    "unreliable_success": 90.0,  # unreliable below this success rate (%)
+    "unreliable_success": 80.0,  # unreliable below this success rate (%)
     "reliable_retry_rate": 2.0,  # reliable only below this share of retried tasks (%)
     "quiet_days": 7,  # reliable only with no failed run in this many days
     "min_runs": 5,  # fewer finished runs than this: not enough runs for a level

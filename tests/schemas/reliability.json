@@ -25,9 +25,10 @@
       "type": "object",
       "properties": {
         "days": { "type": "integer", "minimum": 1 },
-        "runs": { "description": "Finished runs in the window, at most 500.", "type": "integer", "minimum": 0 },
+        "runs": { "description": "Every finished run in the window: the summary and the level count them all.", "type": "integer", "minimum": 0 },
+        "chart_runs": { "description": "The newest runs the charts (duration drift, retry outcomes) read, at most 500.", "type": "integer", "minimum": 0 },
         "detail_runs": { "description": "The newest runs whose tries were read, at most 60.", "type": "integer", "minimum": 0 },
-        "truncated": { "description": "The window had more finished runs than were read.", "type": "boolean" },
+        "truncated": { "description": "The window had more finished runs than the charts read (chart_runs < runs).", "type": "boolean" },
         "generated_at": { "type": "string", "format": "date-time" },
         "graph_version": { "description": "The DAG version of the latest task graph.", "type": ["string", "null"] },
         "graph_versions": {
@@ -46,7 +47,7 @@
           "type": ["boolean", "null"]
         }
       },
-      "required": ["days", "runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions", "paused"],
+      "required": ["days", "runs", "chart_runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions", "paused"],
       "additionalProperties": false
     },
     "retries": {

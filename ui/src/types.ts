@@ -172,8 +172,12 @@ export interface ReliabilityLevel {
 /** The "window" section: what the response is based on (#167). */
 export interface ReliabilityWindow {
   days: number;
+  /** Every finished run in the window: the summary and the level count them all. */
   runs: number;
+  /** The newest runs the charts read, at most 500 (older servers omit it). */
+  chart_runs?: number;
   detail_runs: number;
+  /** The charts read fewer runs than the window has. */
   truncated: boolean;
   generated_at: string;
   /** The DAG version of the latest task graph (older servers omit it). */

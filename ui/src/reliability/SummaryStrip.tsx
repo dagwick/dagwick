@@ -54,9 +54,9 @@ export function every(seconds: number): string {
 const pct = (value: number) => `${Number.isInteger(value) ? value : value.toFixed(1)}%`;
 const ago = (iso: string | null | undefined, now: number) => (iso ? now - Date.parse(iso) : null);
 
-/** The success count: "28/30", "490/500+" when the window was cut at 500 runs. */
-export function successCount(summary: ReliabilitySummary, window: ReliabilityWindow): string {
-  return `${summary.succeeded}/${summary.succeeded + summary.failed}${window.truncated ? "+" : ""}`;
+/** The success count, "28/30": every finished run of the window, however many there are. */
+export function successCount(summary: ReliabilitySummary): string {
+  return `${summary.succeeded}/${summary.succeeded + summary.failed}`;
 }
 
 /** "Since last failure": its text and whether it is red (within the quiet days) or green (none in the window). */
@@ -231,7 +231,7 @@ export function SummaryStrip({
         <Metric
           label="Success rate"
           value={summary.success_rate === null ? "—" : pct(summary.success_rate)}
-          extra={summary.runs ? successCount(summary, window) : null}
+          extra={summary.runs ? successCount(summary) : null}
         />
         <Metric
           label="Retry rate"

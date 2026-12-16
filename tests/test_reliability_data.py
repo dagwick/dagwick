@@ -18,6 +18,7 @@ from dagwick.reliability import (
     Graph,
     Run,
     Try,
+    WindowTotals,
     fetch_reliability,
     summarise_reliability,
 )
@@ -86,6 +87,7 @@ def test_a_dag_without_runs_says_why_in_every_section(schema):
     assert result["window"] == {
         "days": 30,
         "runs": 0,
+        "chart_runs": 0,
         "detail_runs": 0,
         "truncated": False,
         "generated_at": "2026-12-01T12:00:00+00:00",
@@ -120,7 +122,7 @@ def _iso(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat()
 
 
-def test_500_runs_keep_detail_for_the_newest_60(schema):
+def test_520_runs_count_them_all_and_chart_the_newest_500(schema):
     runs = [
         _run(i, "failed" if i % 10 == 0 else "success", tasks_finished=2, tasks_retried=i % 2)
         for i in range(MAX_RUNS + 20)
@@ -128,16 +130,17 @@ def test_500_runs_keep_detail_for_the_newest_60(schema):
     tries = [t for r in runs for t in _tries(r)]
     result = _check(summarise_reliability(runs[::-1], tries, GRAPH, NOW), schema)
     window = result["window"]
-    assert (window["runs"], window["detail_runs"], window["truncated"]) == (MAX_RUNS, 60, True)
-    summary = result["summary"]
-    assert summary["failed"] == 50 and summary["succeeded"] == 450
+    assert (window["runs"], window["chart_runs"], window["detail_runs"]) == (520, MAX_RUNS, 60)
+    assert window["truncated"]  # the charts read fewer runs than the window has
+    summary = result["summary"]  # every run of the window, not only the charted ones
+    assert summary["failed"] == 52 and summary["succeeded"] == 468
     assert summary["success_rate"] == 90.0
-    assert summary["tasks_retried"] == 250 and summary["retry_rate"] == 25.0
+    assert summary["tasks_retried"] == 260 and summary["retry_rate"] == 25.0
     assert summary["last_run"]["run_id"] == "r0"  # newest first, whatever the order given
     assert summary["last_failure"]["run_id"] == "r0"
     # Only the detail runs' tries are measured; the total is scaled to the window.
     assert result["time_lost"]["runs"] == DETAIL_RUNS
-    assert result["time_lost"]["window_runs"] == MAX_RUNS
+    assert result["time_lost"]["window_runs"] == 520
 
 
 def test_mapped_tasks_keep_their_map_index(schema):
@@ -470,3 +473,44 @@ def test_a_failed_read_returns_a_reference_not_the_error(monkeypatch, caplog):
         api.reliability("demo")
     assert caught.value.status_code == 500
     assert "secret" not in caught.value.detail and "ref " in caught.value.detail
+
+
+def test_totals_count_every_run_past_the_records(schema):
+    # The records hold the newest runs; the totals count the whole window in SQL.
+    runs = [_run(i, tasks_finished=2, tasks_retried=0) for i in range(3)]
+    old_failure = _run(900, "failed")  # older than any record
+    totals = WindowTotals(
+        runs=1000,
+        succeeded=850,
+        failed=150,
+        tasks_finished=2000,
+        tasks_retried=100,
+        quiet_days=7,
+        failed_recently=0,
+        last_success=runs[0],
+        last_failure=old_failure,
+        first_run_after=NOW - timedelta(days=29),
+    )
+    result = _check(summarise_reliability(runs, [], GRAPH, NOW, totals=totals), schema)
+    assert (result["window"]["runs"], result["window"]["chart_runs"]) == (1000, 3)
+    summary = result["summary"]
+    assert (summary["succeeded"], summary["failed"], summary["success_rate"]) == (850, 150, 85.0)
+    assert summary["retry_rate"] == 5.0
+    assert summary["last_failure"]["run_id"] == "r900"
+    assert result["level"]["level"] == "at_risk"  # 85 %: under 98, not under 80
+
+
+def test_totals_counted_with_other_quiet_days_recount_the_recent_failures():
+    runs = [_run(0), _run(30, "failed")]  # the failure ended about a day and a half ago
+    totals = WindowTotals(
+        runs=2,
+        succeeded=1,
+        failed=1,
+        tasks_finished=0,
+        tasks_retried=0,
+        quiet_days=7,
+        failed_recently=99,
+    )
+    result = summarise_reliability(runs, [], GRAPH, NOW, {"quiet_days": 1}, totals=totals)
+    assert result["summary"]["failed_recently"] == 0  # none in the last day
+    assert result["summary"]["failed"] == 1  # the other counts still come from the totals
