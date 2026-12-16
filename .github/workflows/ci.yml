@@ -41,6 +41,19 @@ jobs:
         working-directory: examples/dagwick-pack-example
         run: uv run --locked --project ../.. pytest -q -p no:cacheprovider
 
+      # pre-commit installs Dagwick (no dependencies) into its own virtualenv, so the
+      # hook runs with no Airflow at all, in a repository that has only a DAG file.
+      - name: The dagwick-static pre-commit hook runs without Airflow
+        run: |
+          repo="$(mktemp -d)"
+          mkdir "$repo/dags"
+          cp dev/dags/demo_shining_pipeline.py "$repo/dags/"
+          git -C "$repo" init -q && git -C "$repo" add .
+          cd "$repo"
+          uvx pre-commit try-repo "$GITHUB_WORKSPACE" dagwick-static --all-files --verbose \
+            | tee "$RUNNER_TEMP/dagwick-static.log"
+          grep -q "1 DAG checked, 0 below grade D (static mode)" "$RUNNER_TEMP/dagwick-static.log"
+
       - name: Code compiles on every supported Python (no Airflow install, seconds)
         run: |
           for v in 3.10 3.11 3.12 3.14 3.15; do
