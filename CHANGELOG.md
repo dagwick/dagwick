@@ -19,6 +19,22 @@ All notable changes to this project are documented here. The format follows
   checks that ran, so `--min-grade` works as before. A DAG factory whose
   dag_ids are built at parse time is listed as "no DAG found statically".
   `[dagwick]` settings come from `$AIRFLOW_HOME/airflow.cfg` or `--config`.
+- **`dagwick check --static` reads literal values, so 15 more checks run**
+  (#195, part of #193): `owner`, `tags`, `docs`, `schedule`, `catchup`,
+  `auto_pause`, `max_active_runs`, `dagrun_timeout`, `retries`,
+  `execution_timeout`, `failure_alerts`, `retry_alerts`, `depends_on_past`,
+  `decomposition` and `isolated_tasks`. Values come from `DAG(...)` and
+  `@dag(...)` (with the Airflow 2 names `schedule_interval` and `timetable`),
+  `default_args` (of the DAG and of task groups), operator calls and
+  `@task(...)`: literals, names assigned once in the file, `timedelta(...)` and
+  `pendulum.duration(...)`. Dependencies come from `>>`, `<<`,
+  `set_upstream` / `set_downstream`, `chain`, `chain_linear`,
+  `cross_downstream` and TaskFlow results. A value from an import, a function
+  call or `**kwargs`, tasks made in a loop or a condition, and a missing
+  argument whose default comes from Airflow's config or differs between Airflow
+  2 and 3 (`schedule`, `catchup`) are SKIP with a message that says why. A test
+  checks every Airflow example DAG, demo DAG and golden fixture: the static
+  result is the loaded one or SKIP.
 - **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
   Run health next to the score and answers two questions: can I rely on this
   DAG, and where do its runs lose time? From the top: the summary strip with
