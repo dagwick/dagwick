@@ -126,6 +126,23 @@ def load(paths: Sequence[Path]) -> tuple[list[tuple[Any, dict[str, Any]]], dict[
     return scored, errors
 
 
+def with_mode(reports: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+    """The reports with how they were made: ``mode`` and how many checks ran.
+
+    ``mode`` is ``full`` (loaded by Airflow) or ``static`` (``--static``). A check ran
+    when it isn't SKIP: the grade is over those, ``checks_total`` counts them all.
+    """
+    return [
+        {
+            **r,
+            "mode": mode,
+            "checks_run": sum(c["status"] != "skip" for c in r["checks"]),
+            "checks_total": len(r["checks"]),
+        }
+        for r in reports
+    ]
+
+
 def below(grade: str, minimum: str | None) -> bool:
     return minimum is not None and GRADES.index(grade) > GRADES.index(minimum)
 
@@ -140,13 +157,15 @@ def render(
     new: int | None = None,
     known: int = 0,
     no_dags: Sequence[str] = (),
+    static: bool = False,
 ) -> None:
     """Print each DAG's grade and problems, then a summary of all ``reports``.
 
     With ``--baseline``, ``shown`` holds the reports cut down to their new problems
     (see :func:`only_new`), ``new`` counts them and ``known`` counts the problems
     already in the baseline. ``no_dags`` lists the files in which ``--static`` found
-    no DAG (a factory that builds its dag_ids when the file is parsed).
+    no DAG (a factory that builds its dag_ids when the file is parsed). With
+    ``static``, each grade says how many checks ran and the summary says static mode.
     """
     for file, error in sorted(errors.items()):
         last = error.strip().splitlines()[-1] if error.strip() else "import error"
@@ -155,7 +174,9 @@ def render(
         print(f"-      {file}\n       {NO_DAG_FOUND}", file=out)
     for r in sorted(reports if shown is None else shown, key=lambda r: (r["score"], r["dag_id"])):
         flag = "  <- below " + minimum if below(r["grade"], minimum) else ""
-        print(f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){flag}", file=out)
+        ran = f"  static, {r['checks_run']} of {r['checks_total']} checks" if static else ""
+        line = f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){ran}{flag}"
+        print(line, file=out)
         for c in r["checks"]:
             if c["status"] in ICON:
                 hint = fixable_hint(c["id"])
@@ -179,6 +200,8 @@ def render(
         summary += f", {len(errors)} file{'s' if len(errors) != 1 else ''} failed to load"
     if no_dags:
         summary += f", no DAG found statically in {_plural(len(no_dags), 'file')}"
+    if static:
+        summary += " (static mode)"
     print(summary, file=out)
 
 
@@ -323,10 +346,13 @@ def write_machine_output(
     root: Path,
     out: TextIO,
     found: list[output.Problem] | None = None,
+    *,
+    static: bool = False,
 ) -> None:
     """Write ``github`` annotations or a ``sarif`` log; paths are relative to ``root``.
 
-    ``found`` is the problems to write (all of them when None).
+    ``found`` is the problems to write (all of them when None). ``static`` marks the
+    output as coming from ``--static``.
     """
     from dagwick import output
     from dagwick.core import registered_checks
@@ -334,10 +360,10 @@ def write_machine_output(
     if found is None:
         found = problems(reports)
     if fmt == "github":
-        out.write(output.github(found, errors, root))
+        out.write(output.github(found, errors, root, static=static))
         return
     specs = {s.id: s for s in registered_checks()}
-    json.dump(output.sarif(reports, found, errors, root, specs), out, indent=2)
+    json.dump(output.sarif(reports, found, errors, root, specs, static=static), out, indent=2)
     out.write("\n")
 
 
@@ -617,7 +643,9 @@ def _report(
         if compared is not None:
             is_new = set(compared.new)
             found = [p for p in found if p.diagnostic in is_new]
-        write_machine_output(args.format, reports, errors, Path.cwd(), out, found)
+        write_machine_output(
+            args.format, reports, errors, Path.cwd(), out, found, static=args.static
+        )
         if fixed and args.format == "github":
             out.write(github_notice("Dagwick baseline", "\n".join(fixed)))
         elif fixed:
@@ -634,13 +662,14 @@ def _report(
             new=new,
             known=known,
             no_dags=no_dags,
+            static=args.static,
         )
         for line in fixed:
             print(line, file=out)
         if flagged(shown):
             print(DISPUTE_HINT, file=err)
     else:
-        render(reports, errors, args.min_grade, out, no_dags=no_dags)
+        render(reports, errors, args.min_grade, out, no_dags=no_dags, static=args.static)
         if flagged(reports):
             print(DISPUTE_HINT, file=err)
 
@@ -672,12 +701,20 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     # Read the baselines before the (slow) DAG files, so a mistake shows at once.
     writing = args.write_baseline is not None
+    mode = baseline.STATIC if args.static else baseline.FULL
     try:
         known = baseline.read(args.baseline) if args.baseline is not None else None
         previous = _previous_baseline(args.write_baseline) if writing else None
     except baseline.BaselineError as exc:
         print(f"dagwick: {exc}", file=err)
         return USAGE_ERROR
+    # A static run skips what a full one checks: comparing the two would call every
+    # skipped problem fixed (or new), and merging them would mix the two.
+    for path, read in ((args.baseline, known), (args.write_baseline, previous)):
+        why = baseline.mismatch(read, mode, str(path)) if read is not None else None
+        if why is not None:
+            print(f"dagwick: {why}", file=err)
+            return USAGE_ERROR
 
     no_dags: list[str] = []
     if args.static:
@@ -693,6 +730,7 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
         with contextlib.redirect_stdout(sys.stderr):
             scored, errors = load(args.paths)
         reports = [report for _, report in scored]
+    reports = with_mode(reports, mode)
     needed = known is not None or writing or args.format in ("github", "sarif")
     found = problems(reports) if needed else []
     scope = baseline.Scope.of(reports, args.paths, errors)
@@ -702,7 +740,7 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
     _report(args, reports, errors, found, compared, out, err, no_dags)
 
     if writing:
-        found_now = baseline.Baseline.of(p.diagnostic for p in found)
+        found_now = baseline.Baseline.of((p.diagnostic for p in found), mode)
         written = baseline.update(previous, found_now, scope)
         try:
             baseline.write(args.write_baseline, written)

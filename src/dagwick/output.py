@@ -23,6 +23,12 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 INFORMATION_URI = "https://github.com/dagwick/dagwick"
 CHECK_REFERENCE = "https://github.com/dagwick/dagwick/blob/main/docs/checks.md#"
 IMPORT_ERROR = "import_error"
+# What a static run (dagwick check --static) adds to annotation titles and SARIF runs.
+STATIC_TITLE = ", static mode"
+STATIC_NOTE = (
+    "dagwick check --static read the DAG files without importing them: checks the "
+    "source can't answer were skipped, so a static grade is not a full one."
+)
 
 
 @dataclass(frozen=True)
@@ -100,17 +106,23 @@ def _command(level: str, props: dict[str, str | int], text: str) -> str:
     return f"::{level} {joined}::{_escape_data(text)}"
 
 
-def github(found: Sequence[Problem], errors: dict[str, str], root: Path) -> str:
-    """One workflow command per problem, so it shows inline on the pull request."""
+def github(
+    found: Sequence[Problem], errors: dict[str, str], root: Path, *, static: bool = False
+) -> str:
+    """One workflow command per problem, so it shows inline on the pull request.
+
+    With ``static``, each title says the problem was found in static mode.
+    """
+    mode = STATIC_TITLE if static else ""
     out = []
     for file, error in sorted(errors.items()):
         props: dict[str, str | int] = {"file": relative_path(file, root) or file}
-        props["title"] = "Dagwick: import error"
+        props["title"] = f"Dagwick: import error{mode}"
         out.append(_command("error", props, _import_error_message(error)))
     for p in found:
         d = p.diagnostic
         props = {"file": relative_path(d.path, root) or d.path, "line": d.line, "col": d.col}
-        props["title"] = f"Dagwick {d.code} ({d.check_id})"
+        props["title"] = f"Dagwick {d.code} ({d.check_id}){mode}"
         out.append(_command(p.level, props, p.text))
     return "".join(line + "\n" for line in out)
 
@@ -160,8 +172,14 @@ def sarif(
     errors: dict[str, str],
     root: Path,
     specs: dict[str, Any],
+    *,
+    static: bool = False,
 ) -> dict[str, Any]:
-    """A SARIF 2.1.0 log that github/codeql-action/upload-sarif accepts."""
+    """A SARIF 2.1.0 log that github/codeql-action/upload-sarif accepts.
+
+    With ``static``, the run's properties say it was a static run; rule ids and
+    fingerprints are the same as in a full run.
+    """
     rules_by_id: dict[str, dict[str, Any]] = {}
     for report in reports:
         for check in report["checks"]:
@@ -210,20 +228,17 @@ def sarif(
                 "properties": {"dag_id": d.dag_id, "check": d.check_id},
             }
         )
-    return {
-        "$schema": SARIF_SCHEMA,
-        "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": {
-                        "name": "dagwick",
-                        "version": __version__,
-                        "informationUri": INFORMATION_URI,
-                        "rules": [rules_by_id[rule_id] for rule_id in rule_ids],
-                    }
-                },
-                "results": results,
+    run: dict[str, Any] = {
+        "tool": {
+            "driver": {
+                "name": "dagwick",
+                "version": __version__,
+                "informationUri": INFORMATION_URI,
+                "rules": [rules_by_id[rule_id] for rule_id in rule_ids],
             }
-        ],
+        },
+        "results": results,
     }
+    if static:
+        run["properties"] = {"mode": "static", "note": STATIC_NOTE}
+    return {"$schema": SARIF_SCHEMA, "version": "2.1.0", "runs": [run]}

@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/dagwick/dagwick/tests/schemas/check.json",
+  "title": "dagwick check --format json",
+  "description": "What `dagwick check --format json` (or --json) prints. Tested in tests/test_static_output.py.",
+  "type": "object",
+  "required": ["dags", "import_errors"],
+  "additionalProperties": false,
+  "properties": {
+    "dags": {"type": "array", "items": {"$ref": "#/$defs/report"}},
+    "import_errors": {
+      "description": "File -> the error that kept it from loading (or, with --static, from being read).",
+      "type": "object",
+      "additionalProperties": {"type": "string"}
+    },
+    "no_dag_found": {
+      "description": "Only with --static: files in which no DAG was found statically (a DAG factory).",
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "baseline": {"$ref": "#/$defs/baseline"}
+  },
+  "$defs": {
+    "status": {"enum": ["pass", "warn", "fail", "skip", "ack"]},
+    "report": {
+      "type": "object",
+      "required": [
+        "dag_id",
+        "file",
+        "mode",
+        "checks_run",
+        "checks_total",
+        "score",
+        "grade",
+        "points",
+        "max_points",
+        "counts",
+        "expired_acks",
+        "checks"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dag_id": {"type": "string"},
+        "file": {"type": "string"},
+        "mode": {
+          "description": "full: the DAG was loaded by Airflow. static: --static read its source, so checks it can't answer are skipped.",
+          "enum": ["full", "static"]
+        },
+        "checks_run": {
+          "description": "Checks that weren't SKIP; the score is over these.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "checks_total": {"description": "Checks configured to run.", "type": "integer", "minimum": 0},
+        "score": {"type": "number", "minimum": 0, "maximum": 100},
+        "grade": {"type": "string"},
+        "points": {"type": "number", "minimum": 0},
+        "max_points": {"type": "integer", "minimum": 0},
+        "counts": {
+          "type": "object",
+          "required": ["pass", "warn", "fail", "skip", "ack"],
+          "additionalProperties": false,
+          "properties": {
+            "pass": {"type": "integer", "minimum": 0},
+            "warn": {"type": "integer", "minimum": 0},
+            "fail": {"type": "integer", "minimum": 0},
+            "skip": {"type": "integer", "minimum": 0},
+            "ack": {"type": "integer", "minimum": 0}
+          }
+        },
+        "expired_acks": {"type": "integer", "minimum": 0},
+        "checks": {"type": "array", "items": {"$ref": "#/$defs/check"}}
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "category",
+        "weight",
+        "status",
+        "message",
+        "fix",
+        "points",
+        "items",
+        "example",
+        "ack_reason",
+        "ack_note",
+        "ack_until",
+        "ack_expired",
+        "pack",
+        "why",
+        "code",
+        "line"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "title": {"type": "string"},
+        "category": {"type": "string"},
+        "weight": {"type": "integer", "minimum": 0},
+        "status": {"$ref": "#/$defs/status"},
+        "message": {"type": "string"},
+        "fix": {"type": "string"},
+        "points": {"type": "number", "minimum": 0},
+        "items": {"type": "array", "items": {"type": "string"}},
+        "example": {"type": "string"},
+        "ack_reason": {"type": "string"},
+        "ack_note": {"type": "string"},
+        "ack_until": {"type": "string"},
+        "ack_expired": {"type": "string"},
+        "pack": {"type": "string"},
+        "why": {"type": "string"},
+        "code": {"type": "string"},
+        "line": {"type": ["integer", "null"], "minimum": 1}
+      }
+    },
+    "baseline": {
+      "description": "Only with --baseline: which problems are new, known or fixed.",
+      "type": "object",
+      "required": ["path", "new", "known", "fixed"],
+      "additionalProperties": false,
+      "properties": {
+        "path": {"type": "string"},
+        "new": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["dag_id", "check", "item", "file", "line", "col"],
+            "additionalProperties": false,
+            "properties": {
+              "dag_id": {"type": "string"},
+              "check": {"type": "string"},
+              "item": {"type": "string"},
+              "file": {"type": "string"},
+              "line": {"type": "integer", "minimum": 1},
+              "col": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
+        "known": {"type": "integer", "minimum": 0},
+        "fixed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["dag_id", "check", "item", "count"],
+            "additionalProperties": false,
+            "properties": {
+              "dag_id": {"type": "string"},
+              "check": {"type": "string"},
+              "item": {"type": "string"},
+              "count": {"type": "integer", "minimum": 1}
+            }
+          }
+        }
+      }
+    }
+  }
+}

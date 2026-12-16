@@ -682,7 +682,9 @@ def test_check_static_grades_a_folder(golden):
     assert code == cli.OK
     assert f"-      {golden / 'factory.py'}\n       no DAG found statically" in out
     assert "  Dag_Call  (" in out
-    assert out.strip().splitlines()[-1] == ("6 DAGs checked, no DAG found statically in 1 file")
+    assert out.strip().splitlines()[-1] == (
+        "6 DAGs checked, no DAG found statically in 1 file (static mode)"
+    )
 
 
 def test_min_grade_works_on_the_static_grade(golden):
