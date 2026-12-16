@@ -12,7 +12,8 @@ def _emails(task: Any, flag: str) -> bool:
     Airflow turns ``email_on_failure`` and ``email_on_retry`` on by default, so
     the flag alone means nothing without an ``email``.
     """
-    return bool(getattr(task, flag, False)) and bool(getattr(task, "email", None))
+    # The address first: with none, the flag doesn't matter (and needn't be known).
+    return bool(getattr(task, "email", None)) and bool(getattr(task, flag, False))
 
 
 def _kinds(callback: bool, email: bool) -> str:

@@ -30,6 +30,24 @@ SOURCE_CHECKS = (
     "naming",
 )
 STATIC_ONLY_SKIP = ("parse_time", "sensor_slots", "deadline_alerts", "current_imports")
+# The checks that need literal values from the file (#195).
+LITERAL_CHECKS = (
+    "owner",
+    "tags",
+    "docs",
+    "schedule",
+    "catchup",
+    "auto_pause",
+    "max_active_runs",
+    "dagrun_timeout",
+    "retries",
+    "execution_timeout",
+    "failure_alerts",
+    "retry_alerts",
+    "depends_on_past",
+    "decomposition",
+    "isolated_tasks",
+)
 
 # One file per way of defining a DAG, plus the problems the source checks look for.
 GOLDEN = {
@@ -97,6 +115,169 @@ GOLDEN = {
         for name in ("orders", "payments"):
             with DAG(f"sync_{name}", schedule=None):
                 EmptyOperator(task_id="sync")
+        """,
+}
+
+
+# One file per kind of literal value static mode reads (#195), each loadable by Airflow 3.
+LITERAL_GOLDEN = {
+    "good_dag.py": '''
+        """Loads the daily orders into the warehouse. Owned by the data team."""
+
+        from datetime import timedelta
+
+        import pendulum
+
+        from airflow.providers.standard.operators.empty import EmptyOperator
+        from airflow.sdk import DAG, chain
+
+
+        def alert(context):
+            print("failed", context)
+
+
+        DEFAULT_ARGS = {
+            "owner": "data-team",
+            "retries": 2,
+            "retry_delay": timedelta(minutes=5),
+            "execution_timeout": timedelta(minutes=30),
+            "on_failure_callback": alert,
+            "on_retry_callback": [alert],
+        }
+
+        with DAG(
+            "good_dag",
+            schedule="0 3 * * *",
+            start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+            catchup=False,
+            max_active_runs=1,
+            max_consecutive_failed_dag_runs=3,
+            dagrun_timeout=pendulum.duration(hours=2),
+            tags=["sales", "ingest"],
+            doc_md=__doc__,
+            default_args=DEFAULT_ARGS,
+        ):
+            extract = EmptyOperator(task_id="extract")
+            load = EmptyOperator(task_id="load")
+            check = EmptyOperator(task_id="check", depends_on_past=True)
+            report = EmptyOperator(task_id="report")
+            extract >> [load, check]
+            chain([load, check], report)
+        ''',
+    "bad_dag.py": """
+        from datetime import datetime
+
+        from airflow.providers.standard.operators.empty import EmptyOperator
+        from airflow.sdk import DAG
+
+        with DAG(
+            "bad_dag",
+            schedule="@daily",
+            start_date=datetime(2026, 1, 1),
+            catchup=True,
+            max_active_runs=16,
+            max_consecutive_failed_dag_runs=0,
+            tags=[],
+            description="Loads orders.",
+            default_args={
+                "owner": "airflow",
+                "retries": 0,
+                "execution_timeout": None,
+                "depends_on_past": True,
+                "email_on_failure": False,
+                "email_on_retry": False,
+            },
+        ) as dag:
+            first = EmptyOperator(task_id="first")
+            second = EmptyOperator(task_id="second")
+            third = EmptyOperator(task_id="third")
+            lonely = EmptyOperator(task_id="lonely")
+            first >> second
+            third.set_upstream(second)
+        """,
+    "taskflow_dag.py": '''
+        from datetime import timedelta
+
+        import pendulum
+
+        from airflow.sdk import dag, task, task_group
+
+
+        @dag(
+            schedule=None,
+            start_date=pendulum.datetime(2026, 1, 1, tz="UTC"),
+            tags=["orders"],
+            default_args={
+                "owner": "data-team",
+                "retries": 1,
+                "execution_timeout": timedelta(minutes=10),
+                "email": "team@example.com",
+                "email_on_failure": True,
+                "email_on_retry": True,
+            },
+        )
+        def taskflow_dag():
+            """Orders, the TaskFlow way."""
+
+            @task
+            def extract():
+                return 1
+
+            @task(retries=0)
+            def transform(number):
+                return number
+
+            @task_group
+            def publish(rows):
+                @task
+                def save(saved):
+                    return saved
+
+                @task
+                def notify():
+                    return None
+
+                save(rows) >> notify()
+
+            publish(transform(extract()))
+
+
+        taskflow_dag()
+        ''',
+    "loop_dag.py": """
+        from airflow.providers.standard.operators.empty import EmptyOperator
+        from airflow.sdk import DAG
+
+        with DAG(
+            "loop_dag",
+            schedule="@hourly",
+            catchup=False,
+            max_active_runs=1,
+            default_args={"retries": 2, "owner": "data-team"},
+            tags=["tables"],
+        ):
+            start = EmptyOperator(task_id="start")
+            for table in ("orders", "customers"):
+                start >> EmptyOperator(task_id=f"load_{table}")
+        """,
+    "made_args.py": """
+        from airflow.providers.standard.operators.empty import EmptyOperator
+        from airflow.sdk import DAG
+
+
+        def make_args():
+            return {"owner": "data-team", "retries": 3}
+
+
+        with DAG("made_args", schedule="@daily", catchup=False, default_args=make_args()):
+            EmptyOperator(task_id="a") >> EmptyOperator(task_id="b")
+        """,
+    "single_task.py": """
+        from airflow.providers.standard.operators.empty import EmptyOperator
+        from airflow.sdk import DAG
+
+        with DAG("single_task", schedule=None, default_args={"owner": "ops"}):
+            EmptyOperator(task_id="only")
         """,
 }
 
@@ -289,18 +470,23 @@ def test_what_the_source_cannot_show_is_skip_never_fail(tmp_path):
         from airflow.sdk import DAG
         from airflow.providers.standard.operators.empty import EmptyOperator
 
-        with DAG("my_dag"):
+        from common import DAG_ARGS, SCHEDULE, more_tasks
+
+        with DAG("my_dag", schedule=SCHEDULE, **DAG_ARGS):
             EmptyOperator(task_id="only_task")
+            more_tasks()
         """,
     )
     report = static_reports(path)["my_dag"]
     checks = {c["id"]: c for c in report["checks"]}
     assert not [c for c in checks.values() if c["status"] in ("fail", "warn")]
     ran = {i for i, c in checks.items() if c["status"] != "skip"}
-    assert ran == {"hardcoded_secrets", "parse_time_variables", "file_name", "naming"}
+    assert ran == {"hardcoded_secrets", "parse_time_variables", "file_name"}
     assert checks["dynamic_start_date"]["message"] == NOT_VISIBLE  # no start_date in the file
-    for check_id in ("owner", "retries", "schedule", "decomposition", "isolated_tasks"):
-        assert checks[check_id]["message"] == NOT_VISIBLE
+    for check_id in ("schedule", "tags", "dagrun_timeout", "auto_pause", "docs"):
+        assert checks[check_id]["message"] == NOT_VISIBLE  # **DAG_ARGS may set them
+    for check_id in ("owner", "retries", "decomposition", "isolated_tasks", "naming"):
+        assert checks[check_id]["message"] == static.TASKS_WHY  # more_tasks() may add some
     for check_id in STATIC_ONLY_SKIP:
         assert checks[check_id]["status"] == "skip"
         assert "Static mode" in checks[check_id]["message"]
@@ -344,29 +530,68 @@ def _airflow_example_dags() -> list[Path]:
     return [Path(next(iter(spec.submodule_search_locations)))]
 
 
-def _compare(folder: Path) -> int:
-    compared = 0
-    for file in cli.python_files([folder]):
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                scored, _errors = cli.load([file])
-        except SerializationError:  # needs a plugin the test Airflow doesn't have
-            continue
-        full = {report["dag_id"]: statuses(report) for _, report in scored}
-        seen = {dag_id: statuses(r) for dag_id, r in static_reports(file).items()}
-        for dag_id in full.keys() & seen.keys():
-            compared += 1
-            for check_id in SOURCE_CHECKS:
-                assert full[dag_id][check_id] == seen[dag_id][check_id], (
-                    file,
-                    dag_id,
-                    check_id,
-                )
-    return compared
+def _example_files() -> list[Path]:
+    """Airflow's example DAGs (when the test Airflow ships them) and the demo DAGs."""
+    folders = [*_airflow_example_dags(), DAGS]
+    return [file for folder in folders for file in cli.python_files([folder])]
 
 
-def test_the_source_checks_agree_with_the_loaded_dag_on_the_golden_dags(golden):
-    assert _compare(golden) == 6  # every DAG but the factory's
+def _cases() -> list:
+    cases = [pytest.param("golden", name, id=f"golden/{name}") for name in GOLDEN]
+    cases += [pytest.param("literal", name, id=f"literal/{name}") for name in LITERAL_GOLDEN]
+    cases += [
+        pytest.param("file", file, id=f"{file.parent.name}/{file.name}")
+        for file in _example_files()
+    ]
+    return cases
+
+
+@pytest.mark.parametrize(("kind", "case"), _cases())
+def test_a_static_result_is_the_loaded_one_or_skip(tmp_path, kind, case):
+    """Static mode on the same file: every check gives the loaded DAG's status, or SKIP.
+
+    The checks that only read the source always run (naming may SKIP when tasks are
+    hidden), so they must agree exactly; never a different PASS, WARN or FAIL.
+    """
+    if kind == "file":
+        file = case
+    else:
+        source = (GOLDEN if kind == "golden" else LITERAL_GOLDEN)[case]
+        file = write(tmp_path, source, case)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            scored, _errors = cli.load([file])
+    except SerializationError:  # needs a plugin the test Airflow doesn't have
+        pytest.skip("Airflow can't serialize this DAG here")
+    full = {report["dag_id"]: statuses(report) for _, report in scored}
+    seen = {dag_id: statuses(r) for dag_id, r in static_reports(file).items()}
+    for dag_id in full.keys() & seen.keys():
+        for check_id, status in seen[dag_id].items():
+            loaded = full[dag_id][check_id]
+            if check_id in SOURCE_CHECKS and check_id != "naming":
+                assert status == loaded, (dag_id, check_id)
+            else:
+                assert status in (loaded, "skip"), (dag_id, check_id, loaded, status)
+
+
+def test_the_literal_checks_run_on_the_golden_dags(tmp_path):
+    """Not all SKIP: the literal fixtures exercise each of the 15 checks in static mode."""
+    for name, source in LITERAL_GOLDEN.items():
+        write(tmp_path, source, name)
+    reports = static_reports(tmp_path)
+    ran: dict[str, set[str]] = {}
+    for report in reports.values():
+        for check_id, status in statuses(report).items():
+            if status != "skip":
+                ran.setdefault(check_id, set()).add(status)
+    for check_id in LITERAL_CHECKS:
+        assert ran.get(check_id, set()) - {"pass"}, check_id  # some DAG doesn't pass it
+        assert "pass" in ran[check_id], check_id
+    good = statuses(reports["good_dag"])
+    assert {c: good[c] for c in LITERAL_CHECKS} == dict.fromkeys(LITERAL_CHECKS, "pass")
+
+
+def test_the_source_checks_on_the_golden_dags(golden):
     reports = static_reports(golden)
     assert statuses(reports["Dag_Call"])["parse_time_variables"] == "fail"
     assert statuses(reports["Dag_Call"])["dynamic_start_date"] == "fail"
@@ -379,13 +604,19 @@ def test_the_source_checks_agree_with_the_loaded_dag_on_the_golden_dags(golden):
     assert statuses(reports["second_dag"])["naming"] == "pass"
 
 
-def test_the_source_checks_agree_with_the_loaded_dag_on_the_demo_dags():
-    assert _compare(DAGS) >= 5
-
-
-@pytest.mark.parametrize("folder", _airflow_example_dags())
-def test_the_source_checks_agree_with_the_loaded_dag_on_airflows_example_dags(folder):
-    assert _compare(folder) > 20
+def test_most_airflow_example_dags_are_compared():
+    files = _example_files()
+    if len(files) < 20:
+        pytest.skip("this Airflow doesn't ship its example DAGs")
+    compared = 0
+    for file in files:
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                scored, _errors = cli.load([file])
+        except SerializationError:
+            continue
+        compared += len({r["dag_id"] for _, r in scored} & set(static_reports(file)))
+    assert compared > 20
 
 
 # --- loading files -----------------------------------------------------------------------
@@ -458,8 +689,8 @@ def test_min_grade_works_on_the_static_grade(golden):
     code, out, _err = run("check", "--static", str(golden), "--min-grade", "B")
     assert code == cli.BELOW_GRADE
     assert "<- below B" in out
-    path = str(golden / "with_dag.py")
-    assert run("check", "--static", path, "--min-grade", "A")[0] == cli.OK
+    path = write(golden.parent, LITERAL_GOLDEN["good_dag.py"], "good_dag.py")
+    assert run("check", "--static", str(path), "--min-grade", "A")[0] == cli.OK
 
 
 def test_static_json_lists_the_files_without_a_dag(golden):

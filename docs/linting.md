@@ -39,10 +39,34 @@ dagwick check --static dags/          # read the files without importing them or
 
 `--static` never imports a DAG file or Airflow. It finds the DAGs written in the
 file (`DAG(...)`, `with DAG(...)` and `@dag`, with a literal dag_id) and runs
-the checks the source can answer: `hardcoded_secrets`, `parse_time_variables`,
-`dynamic_start_date`, `file_name` and `naming` (literal task ids only). Every
-other check is skipped, never failed: a value set in another module or computed
-when the file is parsed is "not visible in the source". The grade is over the
+the checks the source can answer:
+
+- **From the source:** `hardcoded_secrets`, `parse_time_variables`,
+  `dynamic_start_date`, `file_name` and `naming`.
+- **From literal values in the file:** `owner`, `tags`, `docs`, `schedule`,
+  `catchup`, `auto_pause`, `max_active_runs`, `dagrun_timeout`, `retries`,
+  `execution_timeout`, `failure_alerts`, `retry_alerts`, `depends_on_past`,
+  `decomposition` and `isolated_tasks`. The values come from the `DAG(...)` call
+  or `@dag(...)` (including the Airflow 2 names `schedule_interval` and
+  `timetable`), its `default_args`, the task's own call or `@task(...)`, and the
+  `default_args` of its task groups. A value counts when it is a literal, a name
+  assigned once in the file, `timedelta(...)` or `pendulum.duration(...)`.
+  Dependencies are read from `>>`, `<<`, `set_upstream` / `set_downstream`,
+  `chain`, `chain_linear`, `cross_downstream` and TaskFlow results passed to a
+  task.
+- **Always skipped:** `parse_time` (needs a parse), `sensor_slots` (needs the
+  task classes), `deadline_alerts` (an Airflow 3.1+ feature) and
+  `current_imports` (Ruff's `AIR3` rules cover Airflow 2 to 3 imports).
+
+What the file doesn't show is skipped, never failed: a value imported from
+another module, returned by a function, passed with `**kwargs`, or tasks made in
+a loop, under a condition or by a helper function ("not visible in the
+source"). So is an argument the file leaves out when its default comes from
+Airflow's config (`retries`, `owner`, `execution_timeout`, `max_active_runs`,
+`max_consecutive_failed_dag_runs`) or differs between Airflow 2 and 3 (no
+`schedule` is daily on Airflow 2 and unscheduled on Airflow 3; `catchup`
+follows `catchup_by_default`). On the same file, a static result is the loaded
+result or SKIP, never a different PASS, WARN or FAIL. The grade is over the
 checks that ran. A file whose dag_ids are built when it is parsed (a DAG
 factory) is listed as "no DAG found statically". The `[dagwick]` settings come
 from `$AIRFLOW_HOME/airflow.cfg` if it exists, or the file given with

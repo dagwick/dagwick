@@ -3,10 +3,13 @@
 ``dagwick check --static`` reads each DAG file with ``ast``. It never imports or
 runs it, and never imports Airflow, so it works on Airflow 2 and where Airflow isn't
 installed at all. Each DAG it finds becomes a :class:`StaticDag`, a stand-in that
-knows only what the file shows: its dag_id, its file, the tasks with a literal
-task_id, and whether it sets a ``start_date``. Asking it for anything else raises
-:class:`~dagwick.core.NotVisible`, which the engine turns into SKIP ("Not visible in
-the source"): static mode never fails a check on something it can't see.
+knows only what the file shows: its dag_id, its file, whether it sets a
+``start_date``, the DAG arguments written as literals, and, when every task is
+visible, its tasks with their arguments and dependencies (read by
+:mod:`dagwick._static_read`, values by :mod:`dagwick._literal`). Asking it for
+anything else raises :class:`~dagwick.core.NotVisible`, which the engine turns into
+SKIP ("Not visible in the source", or why the value isn't known): static mode never
+fails a check on something it can't see.
 """
 
 from __future__ import annotations
@@ -14,13 +17,16 @@ from __future__ import annotations
 import ast
 import os
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+from dagwick._literal import MISSING, Entries, Evaluator, Unknown, callee
+from dagwick._static_read import Reader, Site
 from dagwick.core import Context, NotVisible, score_dag
-from dagwick.lint import Locator, _decorator_name, _str_arg
+from dagwick.lint import Locator, _decorator_name
 from dagwick.settings import Scoring
 
 
@@ -30,7 +36,8 @@ class _Unknown:
     def __getattr__(self, name: str) -> Any:
         if name.startswith("__") and name.endswith("__"):
             raise AttributeError(name)  # copy, pickle and friends probe dunders
-        raise NotVisible(name)
+        # ``_why``: why an attribute isn't known, when there is more to say.
+        raise NotVisible(name, self.__dict__.get("_why", {}).get(name))
 
 
 class InSource(_Unknown):
@@ -44,20 +51,84 @@ class InSource(_Unknown):
 
 
 class StaticTask(_Unknown):
-    """A task with a literal task_id; nothing else about it is known."""
+    """A task with a literal task_id, and the arguments the file shows for it.
 
-    def __init__(self, task_id: str) -> None:
+    ``values`` are the known arguments; ``why`` says why others aren't known. The
+    dependencies (``upstream_task_ids``, ``downstream_task_ids``) are only set when
+    every dependency in the file could be read.
+    """
+
+    def __init__(
+        self,
+        task_id: str,
+        values: dict[str, Any] | None = None,
+        why: dict[str, str] | None = None,
+    ) -> None:
         self.task_id = task_id
+        self._why = dict(why or {})
+        for name, value in (values or {}).items():
+            setattr(self, name, value)
 
     def __repr__(self) -> str:
         return f"<StaticTask {self.task_id}>"
 
 
-_MISSING: Any = object()
+class NullTimetable:
+    """``schedule=None``: named like Airflow's, which is what the checks look at."""
+
+    summary = "None"
+
+
+class SourceTimetable:
+    """A schedule the file sets; ``summary`` is how it is written."""
+
+    def __init__(self, summary: str) -> None:
+        self.summary = summary
+
+
+_MISSING: Any = MISSING
+
+
+class StaticArgs(Mapping[str, Any]):
+    """A ``default_args`` dict the file writes: its keys are known, and the value of
+    each key is known when it is a literal (else reading it raises NotVisible)."""
+
+    def __init__(self, entries: Entries, ev: Evaluator) -> None:
+        self._entries = entries
+        self._ev = ev
+
+    def __getitem__(self, key: str) -> Any:
+        try:
+            node = self._entries.get(key)
+            if node is MISSING:
+                raise KeyError(key)
+            return self._ev.literal(node)
+        except Unknown as exc:
+            raise NotVisible(f"default_args[{key!r}]") from exc
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+    def __iter__(self) -> Iterator[str]:
+        if self._entries.open:
+            raise NotVisible("default_args")
+        return iter(self._entries.items)
+
+    def __len__(self) -> int:
+        if self._entries.open:
+            raise NotVisible("default_args")
+        return len(self._entries.items)
 
 
 class StaticDag(_Unknown):
-    """What the source shows of one DAG, passed to ``score_dag`` like a loaded DAG."""
+    """What the source shows of one DAG, passed to ``score_dag`` like a loaded DAG.
+
+    ``tasks`` raises NotVisible when the file may make tasks it doesn't show (in a
+    loop, for example); ``visible_tasks`` are the ones it shows either way.
+    """
 
     def __init__(
         self,
@@ -65,12 +136,31 @@ class StaticDag(_Unknown):
         fileloc: str,
         tasks: Sequence[StaticTask] = (),
         start_date: Any = _MISSING,
+        *,
+        values: dict[str, Any] | None = None,
+        why: dict[str, str] | None = None,
+        tasks_why: str | None = None,
     ) -> None:
         self.dag_id = dag_id
         self.fileloc = fileloc
-        self.tasks = list(tasks)
-        self.task_ids = [t.task_id for t in self.tasks]
+        self.visible_tasks = list(tasks)
+        self.task_ids = [t.task_id for t in self.visible_tasks]
         self._start_date = start_date
+        self._tasks_why = tasks_why
+        self._why = dict(why or {})
+        for name, value in (values or {}).items():
+            setattr(self, name, value)
+
+    @property
+    def tasks(self) -> list[StaticTask]:
+        if self._tasks_why:
+            raise NotVisible("tasks", self._tasks_why)
+        return self.visible_tasks
+
+    @property
+    def owner(self) -> str:
+        """Like Airflow's: the owners of its tasks, comma-separated."""
+        return ", ".join(sorted({t.owner for t in self.tasks if t.owner}))
 
     @property
     def start_date(self) -> Any:
@@ -228,7 +318,7 @@ def find_dags(tree: ast.Module) -> Found:
     return found
 
 
-def _task_dag(node: ast.AST) -> str | None:
+def _task_dag(node: ast.AST | None) -> str | None:
     """The variable a task names with ``dag=``, if any."""
     if isinstance(node, ast.Call):
         for kw in node.keywords:
@@ -237,34 +327,385 @@ def _task_dag(node: ast.AST) -> str | None:
     return None
 
 
-def _owner(node: ast.AST, dags: list[Definition]) -> Definition | None:
+def _owner(node: ast.AST, dags: list[Definition], args: ast.AST | None = None) -> Definition | None:
     """The DAG a task belongs to: the one it names with ``dag=``, else the innermost
     ``with DAG`` block or ``@dag`` function around it."""
-    var = _task_dag(node)
+    var = _task_dag(args if args is not None else node)
     if var is not None:
         named = [d for d in dags if d.var == var]
         return named[0] if len(named) == 1 else None
+    line = getattr(node, "lineno", 0)
     around = [
         (d.span[0], i, d)
         for i, d in enumerate(dags)
-        if d.span is not None and d.span[0] <= node.lineno <= d.span[1]
+        if d.span is not None and d.span[0] <= line <= d.span[1]
     ]
     return max(around)[2] if around else None
 
 
-def task_nodes(tree: ast.Module) -> Iterator[tuple[str, ast.AST]]:
-    """Every task with a literal task_id, as :class:`~dagwick.lint.Locator` finds them
-    (``task_id="..."`` in a call, or a ``@task`` function), each place it appears."""
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            for deco in node.decorator_list:
-                if _decorator_name(deco) == "task":
-                    call = deco if isinstance(deco, ast.Call) else None
-                    yield (call and _str_arg(call, "task_id")) or node.name, node
-        elif isinstance(node, ast.Call) and _callee(node) != "DAG":
-            task_id = _str_arg(node, "task_id")
-            if task_id:
-                yield task_id, node
+# --- what the file shows about each DAG ----------------------------------------------
+
+TASKS_WHY = (
+    "Not every task is visible in the source: the file makes some in a loop, under a "
+    "condition or in a function, so the task list isn't known."
+)
+EDGES_WHY = "Not every dependency between the tasks is visible in the source."
+SCHEDULE_WHY = (
+    "No schedule in the file: the default is daily on Airflow 2 and no schedule on "
+    "Airflow 3, and static mode doesn't know which Airflow runs the DAG."
+)
+CATCHUP_WHY = (
+    "catchup isn't set in the file: the default, [scheduler] catchup_by_default, is "
+    "True on Airflow 2 and False on Airflow 3, and can be changed in airflow.cfg."
+)
+# Arguments whose default comes from Airflow's config when the file doesn't set them.
+CONFIG_DEFAULTS = {
+    "owner": "[operators] default_owner",
+    "retries": "[core] default_task_retries",
+    "execution_timeout": "[core] default_task_execution_timeout",
+    "email_on_failure": "[email] default_email_on_failure",
+    "email_on_retry": "[email] default_email_on_retry",
+    "max_active_runs": "[core] max_active_runs_per_dag",
+    "max_consecutive_failed_dag_runs": "[core] max_consecutive_failed_dag_runs_per_dag",
+}
+
+
+def _from_config(name: str) -> str:
+    return (
+        f"{name} isn't set in the file, so it comes from Airflow's config "
+        f"({CONFIG_DEFAULTS[name]}), which static mode doesn't know."
+    )
+
+
+# Task attributes the checks read: (argument, kind, default when the file doesn't set it).
+# A default of _MISSING: it comes from Airflow's config (CONFIG_DEFAULTS), so it's unknown.
+TASK_ARGUMENTS: dict[str, tuple[str, str, Any]] = {
+    "owner": ("owner", "str", _MISSING),
+    "retries": ("retries", "retries", _MISSING),
+    "execution_timeout": ("execution_timeout", "duration", _MISSING),
+    "has_on_failure_callback": ("on_failure_callback", "callback", False),
+    "has_on_retry_callback": ("on_retry_callback", "callback", False),
+    "email": ("email", "literal", None),
+    "email_on_failure": ("email_on_failure", "literal", _MISSING),
+    "email_on_retry": ("email_on_retry", "literal", _MISSING),
+    "depends_on_past": ("depends_on_past", "literal", False),
+    "wait_for_downstream": ("wait_for_downstream", "literal", False),
+}
+
+
+class _FileValues:
+    """Evaluates DAG and task arguments in one file."""
+
+    def __init__(self, tree: ast.Module, ev: Evaluator) -> None:
+        self.ev = ev
+        # Attributes set on a variable after it is made: ``dag.doc_md = __doc__``.
+        self.set_later: dict[str, dict[str, list[ast.expr | None]]] = {}
+        for node in ast.walk(tree):
+            targets: list[ast.AST] = []
+            value: ast.expr | None = None
+            if isinstance(node, ast.Assign):
+                targets, value = list(node.targets), node.value
+            elif isinstance(node, (ast.AugAssign, ast.AnnAssign)):
+                targets = [node.target]  # x.attr += ...: not a value we can read
+            for target in targets:
+                if isinstance(target, ast.Attribute) and isinstance(target.value, ast.Name):
+                    attrs = self.set_later.setdefault(target.value.id, {})
+                    attrs.setdefault(target.attr, []).append(
+                        value if isinstance(node, ast.Assign) and len(targets) == 1 else None
+                    )
+
+    # --- evaluating one argument -----------------------------------------------------
+
+    def value(self, node: ast.expr, kind: str) -> Any:
+        if kind == "callback":
+            return self.callback(node)
+        value = self.ev.literal(node)
+        if kind == "retries":
+            if isinstance(value, str) and value.strip().isdigit():
+                value = int(value)
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise Unknown("retries")
+        elif kind == "duration":
+            if value is not None and not isinstance(value, timedelta):
+                raise Unknown("duration")
+        elif kind == "str" and not isinstance(value, str):
+            raise Unknown("str")
+        elif kind == "int" and (isinstance(value, bool) or not isinstance(value, int)):
+            raise Unknown("int")
+        return value
+
+    def callback(self, node: ast.expr) -> bool:
+        """Whether a callback argument is set: a function, a notifier, or a list of them."""
+        try:
+            value = self.ev.literal(node)
+        except Unknown:
+            pass
+        else:
+            if value is None or value in ([], ()):
+                return False
+            raise Unknown("callback")
+        node = self.ev.resolve(node)
+        if isinstance(node, (ast.Lambda, ast.Attribute)):
+            return True
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return bool(node.elts)
+        if isinstance(node, ast.Name) and self.ev.names.counts[node.id] > 0:
+            return True  # a function defined or imported here
+        if isinstance(node, ast.Call):
+            name = callee(node)
+            if name[:1].isupper() or name == "partial":
+                return True  # a notifier, or functools.partial(...)
+        raise Unknown("callback")
+
+    def timetable(self, node: ast.expr) -> Any:
+        try:
+            value = self.ev.literal(node)
+        except Unknown:
+            value = _MISSING
+        if value is None:
+            return NullTimetable()
+        if isinstance(value, (str, timedelta)):
+            return SourceTimetable(str(value))
+        if value is not _MISSING:
+            raise Unknown("schedule")
+        node = self.ev.resolve(node)
+        if isinstance(node, ast.Call):
+            name = callee(node)
+            if name == "NullTimetable":
+                return NullTimetable()
+            if name[:1].isupper() or name == "relativedelta":
+                return SourceTimetable(name)  # a timetable, an asset, a delta
+        if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+            return SourceTimetable("assets")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.BitOr, ast.BitAnd)):
+            return SourceTimetable("assets")
+        raise Unknown("schedule")
+
+    # --- DAG arguments -----------------------------------------------------------------
+
+    def dag_argument(self, definition: Definition, name: str) -> ast.expr:
+        """The DAG argument the file sets, last one wins; MISSING if it doesn't."""
+        later = self.set_later.get(definition.var or "", {}).get(name)
+        if later:
+            if len(later) > 1 or later[0] is None:
+                raise Unknown(name)
+            return later[0]
+        call = definition.call
+        if call is None:
+            return _MISSING
+        for kw in call.keywords:
+            if kw.arg == name:
+                return kw.value
+        if len(call.args) > 1 or any(kw.arg is None for kw in call.keywords):
+            raise Unknown(name)  # positional arguments or **kwargs may set it
+        return _MISSING
+
+    def dag_values(self, definition: Definition) -> tuple[dict[str, Any], dict[str, str]]:
+        values: dict[str, Any] = {}
+        why: dict[str, str] = {}
+
+        def read(attr: str, argument: str, kind: str, default: Any, reason: str = "") -> None:
+            try:
+                node = self.dag_argument(definition, argument)
+                if node is _MISSING:
+                    if default is _MISSING:
+                        why[attr] = reason
+                        return
+                    values[attr] = default
+                else:
+                    values[attr] = self.value(node, kind)
+            except Unknown:
+                pass
+
+        read("dagrun_timeout", "dagrun_timeout", "duration", None)
+        read("catchup", "catchup", "literal", _MISSING, CATCHUP_WHY)
+        read("max_active_runs", "max_active_runs", "int", _MISSING, _from_config("max_active_runs"))
+        read(
+            "max_consecutive_failed_dag_runs",
+            "max_consecutive_failed_dag_runs",
+            "int",
+            _MISSING,
+            _from_config("max_consecutive_failed_dag_runs"),
+        )
+        read("has_on_failure_callback", "on_failure_callback", "callback", False)
+        read("description", "description", "literal", None)
+        self._tags(definition, values)
+        self._doc_md(definition, values)
+        self._schedule(definition, values, why)
+        try:
+            node = self.dag_argument(definition, "default_args")
+            entries = Entries({}, False) if node is _MISSING else self.ev.entries(node)
+            values["default_args"] = StaticArgs(entries, self.ev)
+        except Unknown:
+            pass
+        return values, why
+
+    def _tags(self, definition: Definition, values: dict[str, Any]) -> None:
+        try:
+            node = self.dag_argument(definition, "tags")
+            tags = [] if node is _MISSING else self.ev.literal(node)
+        except Unknown:
+            return
+        if tags is None:
+            tags = []
+        if isinstance(tags, (list, tuple, set)) and all(isinstance(t, str) for t in tags):
+            values["tags"] = sorted(set(tags))
+
+    def _doc_md(self, definition: Definition, values: dict[str, Any]) -> None:
+        try:
+            node = self.dag_argument(definition, "doc_md")
+            doc = None if node is _MISSING else self.ev.literal(node)
+        except Unknown:
+            return
+        if doc is not None and not isinstance(doc, str):
+            return
+        if not doc and isinstance(definition.node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            doc = ast.get_docstring(definition.node, clean=False)  # @dag uses the docstring
+        values["doc_md"] = doc
+
+    def _schedule(
+        self, definition: Definition, values: dict[str, Any], why: dict[str, str]
+    ) -> None:
+        try:
+            for name in ("schedule", "schedule_interval", "timetable"):  # Airflow 2 names too
+                node = self.dag_argument(definition, name)
+                if node is not _MISSING:
+                    values["timetable"] = self.timetable(node)
+                    return
+        except Unknown:
+            return
+        why["timetable"] = why["schedule"] = SCHEDULE_WHY
+
+    # --- task arguments ----------------------------------------------------------------
+
+    def task_argument(self, site: Site, name: str, dag_args: Any) -> ast.expr:
+        """A task's argument: its own, else its task groups' and DAG's default_args."""
+        args = site.args
+        if args is not None:
+            for kw in args.keywords:
+                if kw.arg == name:
+                    return kw.value
+            if any(kw.arg is None for kw in args.keywords):
+                raise Unknown(name)
+        if site.override:
+            raise Unknown(name)
+        layers: list[Any] = []
+        if args is not None:
+            layers += [kw.value for kw in args.keywords if kw.arg == "default_args"]
+        layers += [g.default_args for g in site.groups if g.default_args is not None]
+        layers.append(dag_args)
+        for layer in layers:
+            if layer is _MISSING:
+                continue
+            node = self.ev.entries(layer).get(name)
+            if node is not _MISSING:
+                return node
+        return _MISSING
+
+    def _task_value(self, site: Site, attr: str, dag_args: Any) -> tuple[Any, str | None]:
+        """(value, why): the value, or _MISSING and why it isn't known (None: no reason)."""
+        argument, kind, default = TASK_ARGUMENTS[attr]
+        try:
+            node = self.task_argument(site, argument, dag_args)
+            if node is not _MISSING:
+                return self.value(node, kind), None
+        except Unknown:
+            return _MISSING, None
+        if default is _MISSING:
+            return _MISSING, _from_config(argument)
+        return default, None
+
+    def task(self, site: Site, dag_args: Any) -> StaticTask:
+        values: dict[str, Any] = {}
+        why: dict[str, str] = {}
+        for attr in TASK_ARGUMENTS:
+            value, reason = self._task_value(site, attr, dag_args)
+            if value is not _MISSING:
+                values[attr] = value
+            elif reason:
+                why[attr] = reason
+        return StaticTask(site.task_id, values, why)
+
+
+def _with_body(definition: Definition, reader: Reader) -> list[ast.stmt]:
+    """The statements of a DAG's own body: its ``with DAG`` block or ``@dag`` function."""
+    node = definition.node
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return node.body
+    item = reader.parents.get(node)
+    block = reader.parents.get(item) if isinstance(item, ast.withitem) else None
+    return block.body if isinstance(block, (ast.With, ast.AsyncWith)) else []
+
+
+def read_dags(tree: ast.Module, found: Found) -> dict[str, tuple[list[StaticTask], dict[str, Any]]]:
+    """Each DAG's tasks, and what else the file shows of it (keyword arguments for
+    :class:`StaticDag`), by dag_id."""
+    ev = Evaluator(tree)
+    reader = Reader(tree, ev)
+    reader.edges()
+    read = reader.read
+    dags = found.dags
+    single = len(dags) == 1 and not found.unresolved
+    hidden: set[str] = set()
+
+    def hide(node: ast.AST) -> None:
+        owner = dags[0] if single else _owner(node, dags)
+        hidden.update([owner.dag_id] if owner else (d.dag_id for d in dags))
+
+    owners: list[Definition | None] = []
+    for site in read.sites:
+        owner = dags[0] if single else _owner(site.where, dags, site.args)
+        owners.append(owner)
+        if owner is None:
+            hidden.update(d.dag_id for d in dags)  # a task whose DAG isn't known
+    for node in read.hidden:
+        hide(node)
+    for node in reader.unseen_calls(tree.body, strict=False):
+        hide(node)
+    for definition in dags:
+        if reader.unseen_calls(_with_body(definition, reader), strict=True):
+            hidden.add(definition.dag_id)
+    for name, calls in reader.calls.items():  # a task group's body is part of its caller's
+        group = reader.kinds[name] == "task_group" and len(calls) == 1
+        if group and reader.unseen_calls(reader.functions[name].body, strict=True):
+            hide(calls[0])
+
+    values = _FileValues(tree, ev)
+    result: dict[str, tuple[list[StaticTask], dict[str, Any]]] = {}
+    for definition in dags:
+        if definition.dag_id in result:
+            continue
+        dag_values, why = values.dag_values(definition)
+        try:
+            dag_args: Any = values.dag_argument(definition, "default_args")
+        except Unknown:
+            dag_args = None  # every task argument not set on the task is unknown
+        mine = [i for i, owner in enumerate(owners) if owner is definition]
+        mine.sort(key=lambda i: (read.sites[i].where.lineno, read.sites[i].where.col_offset))
+        ids = [read.sites[i].task_id for i in mine]
+        if len(set(ids)) != len(ids):
+            hidden.add(definition.dag_id)  # the same task_id twice: a loop, or an error
+        tasks = []
+        for i in mine:
+            if dag_args is None:
+                task = StaticTask(read.sites[i].task_id)
+            else:
+                try:
+                    task = values.task(read.sites[i], dag_args)
+                except Unknown:
+                    task = StaticTask(read.sites[i].task_id)
+            if read.edges_known:
+                task.upstream_task_ids = {read.sites[u].task_id for u, d in read.edges if d == i}
+                task.downstream_task_ids = {read.sites[d].task_id for u, d in read.edges if u == i}
+            else:
+                task._why.update(upstream_task_ids=EDGES_WHY, downstream_task_ids=EDGES_WHY)
+            tasks.append(task)
+        tasks_why = TASKS_WHY if definition.dag_id in hidden else None
+        result[definition.dag_id] = (
+            tasks,
+            {"values": dag_values, "why": why, "tasks_why": tasks_why},
+        )
+    return result
 
 
 def tasks_by_dag(tree: ast.Module, found: Found) -> dict[str, list[StaticTask]]:
@@ -273,13 +714,7 @@ def tasks_by_dag(tree: ast.Module, found: Found) -> dict[str, list[StaticTask]]:
     In a file with one DAG, every task is its. With several, a task belongs to the
     DAG it names with ``dag=`` or is defined inside; any other task is left out.
     """
-    ids: dict[str, dict[str, None]] = {d.dag_id: {} for d in found.dags}  # ordered sets
-    single = len(found.dags) == 1 and not found.unresolved
-    for task_id, node in sorted(task_nodes(tree), key=lambda t: (t[1].lineno, t[1].col_offset)):
-        owner = found.dags[0] if single else _owner(node, found.dags)
-        if owner is not None:
-            ids[owner.dag_id][task_id] = None
-    return {dag_id: [StaticTask(t) for t in tasks] for dag_id, tasks in ids.items()}
+    return {dag_id: tasks for dag_id, (tasks, _kwargs) in read_dags(tree, found).items()}
 
 
 def _dict_start_date(value: ast.AST | None, loc: Locator) -> Any:
@@ -360,19 +795,15 @@ def load(paths: Sequence[Path]) -> Loaded:
             loaded.no_dags.append(shown)
             continue
         loc = Locator(source)
-        tasks = tasks_by_dag(tree, found)
+        read = read_dags(tree, found)
         in_file = len({d.dag_id for d in found.dags}) + found.unresolved
         seen: set[str] = set()
         for definition in found.dags:
             if definition.dag_id in seen:
                 continue  # the same dag_id twice: Airflow keeps one
             seen.add(definition.dag_id)
-            dag = StaticDag(
-                definition.dag_id,
-                shown,
-                tasks[definition.dag_id],
-                start_date(definition, loc),
-            )
+            tasks, kwargs = read[definition.dag_id]
+            dag = StaticDag(definition.dag_id, shown, tasks, start_date(definition, loc), **kwargs)
             context = Context(dags_in_file=in_file, source=source, static=True)
             loaded.dags.append((dag, context))
     return loaded

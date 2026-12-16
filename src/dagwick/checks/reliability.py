@@ -96,8 +96,8 @@ def depends_on_past(dag: Any, context: Context) -> Finding:
     items = tuple(f"line {line}: {name}=True" for line, name in lines) or (
         () if every_task else tuple(waiting)
     )
-    runs = getattr(dag, "max_active_runs", None)
-    if getattr(dag, "catchup", False) and (runs is None or runs > 1):
+    runs = getattr(dag, "max_active_runs", None) if getattr(dag, "catchup", False) else 1
+    if runs is None or runs > 1:
         limit = f"max_active_runs={runs}" if runs else "no max_active_runs"
         return Finding(
             Status.FAIL,

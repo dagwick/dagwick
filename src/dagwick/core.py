@@ -67,8 +67,13 @@ class NotVisible(Exception):
 
     Raised by the static stand-in for a DAG (``dagwick.static``) when a check asks for
     something it can't read from the source. Not an ``AttributeError`` on purpose, so
-    ``getattr(dag, name, default)`` can't turn "unknown" into the default.
+    ``getattr(dag, name, default)`` can't turn "unknown" into the default. ``why`` says
+    why the value isn't known, when there is more to say than :data:`NOT_VISIBLE`.
     """
+
+    def __init__(self, name: str, why: str | None = None) -> None:
+        super().__init__(name)
+        self.why = why
 
 
 @dataclass(frozen=True)
@@ -283,8 +288,8 @@ def _configured_checks(scoring: Scoring) -> list[tuple[CheckSpec, int]]:
 def _run_one(spec: CheckSpec, dag: Any, context: Context) -> Finding:
     try:
         finding = spec.func(dag, context) if spec.wants_context else spec.func(dag)
-    except NotVisible:
-        return Finding(Status.SKIP, NOT_VISIBLE)
+    except NotVisible as unknown:
+        return Finding(Status.SKIP, unknown.why or NOT_VISIBLE)
     except Exception:
         if context.static:  # the stand-in lacks what the check needs: unknown, not broken
             log.debug("dagwick check %s can't run statically", spec.id, exc_info=True)
