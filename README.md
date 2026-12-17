@@ -216,7 +216,7 @@ pre-commit:
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.4.0
+  rev: v0.5.0
   hooks:
     - id: dagwick-fix
     - id: dagwick
