@@ -246,6 +246,17 @@ leaves it alone. Only some checks can be acknowledged; `dagwick explain <check>`
 says whether one can and when it is fine. See
 [Acknowledge a check on purpose](checks.md#acknowledge-a-check-on-purpose).
 
+To review the acks, `--only-acks` lists only the acknowledged checks and the
+expired acks, with their reason, end date and comment line:
+
+```bash
+dagwick check dags/ --only-acks                 # text
+dagwick check dags/ --only-acks --format sarif  # an ack is a suppressed result
+```
+
+It works with every `--format`, can't be combined with a baseline, and doesn't
+change the score or the exit code.
+
 ## Exit codes
 
 | Code | `dagwick check` | `dagwick fix` | `dagwick explain` |

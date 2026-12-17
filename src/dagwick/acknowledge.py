@@ -136,3 +136,24 @@ def acknowledgements(source: str, today: date | None = None) -> Mapping[str, str
     return MappingProxyType(
         {k: a.reason for k, a in ack_comments(source).items() if not a.expired(today)}
     )
+
+
+def ack_lines(source: str) -> Mapping[str, int]:
+    """Map each check id named in a ``# dagwick: ack`` comment to its first line (1-based).
+
+    ``dagwick check --only-acks`` points there, so an ack can be found and reviewed.
+    """
+    lines: dict[str, int] = {}
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type != tokenize.COMMENT:
+                continue
+            match = _ACK.match(tok.string.strip())
+            if match:
+                for check_id in match["ids"].split(","):
+                    lines.setdefault(check_id.strip().lower(), tok.start[0])
+    except Exception:
+        # As in ack_comments: a comment must never stop a DAG from being reported.
+        log.debug("dagwick: could not read ack comment lines", exc_info=True)
+        return MappingProxyType({})
+    return MappingProxyType(lines)
