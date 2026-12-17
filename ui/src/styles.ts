@@ -409,6 +409,11 @@ html.dark .dagwick {
 .dagwick-stat-label { font-size: 12px; color: var(--dagwick-muted); }
 .dagwick-stat--fail .dagwick-stat-value { color: var(--dagwick-fail); }
 .dagwick-stat--pass .dagwick-stat-value { color: var(--dagwick-pass); }
+/* The ack stats are buttons: a click filters the list to those DAGs (#206). */
+.dagwick-stat--filter { font: inherit; color: inherit; text-align: left; cursor: pointer; transition: border-color .15s; }
+.dagwick-stat--filter:hover { border-color: var(--dagwick-accent); }
+.dagwick-stat--filter:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
+.dagwick-stat--filter.is-active { border-color: var(--dagwick-accent); box-shadow: inset 0 0 0 1px var(--dagwick-accent); }
 
 .dagwick-grades { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 .dagwick-gcard {

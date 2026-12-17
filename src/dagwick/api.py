@@ -16,7 +16,15 @@ from dagwick import __version__, settings, themes
 from dagwick.checks._sensors import sensor_task_ids
 from dagwick.checks.performance import SLOW_POKE_SECONDS, parse_status
 from dagwick.checks.reliability import LONG_RUN_SECONDS
-from dagwick.core import Context, registered_checks, score_dag
+from dagwick.core import (
+    STATUS_FILTERS,
+    Context,
+    dag_has_status,
+    only_statuses,
+    parse_statuses,
+    registered_checks,
+    score_dag,
+)
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -485,15 +493,38 @@ def history(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str,
     return result
 
 
+STATUS_HELP = (
+    f"Only checks with one of these statuses: {', '.join(STATUS_FILTERS)}. Repeat the "
+    "parameter or separate them with commas. ack_expired is a check whose ack has ended."
+)
+StatusFilter = Annotated[list[str] | None, Query(description=STATUS_HELP)]
+BAD_STATUS = f"Unknown status. Use one or more of: {', '.join(STATUS_FILTERS)}."
+
+
+def _statuses(status: list[str] | None) -> frozenset[str]:
+    """The ``status`` query parameter, read; 422 naming the statuses it accepts."""
+    try:
+        if status and len(status) > len(STATUS_FILTERS):
+            raise ValueError("too many status values")
+        return parse_statuses(status)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=BAD_STATUS) from None
+
+
 @app.get("/api/score", dependencies=_require_dag_read(*NEEDS["score"]))
-def score(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str, Any]:
+def score(
+    dag_id: str = Query(..., min_length=1, max_length=250), status: StatusFilter = None
+) -> dict[str, Any]:
+    """A DAG's score and checks. ``status`` keeps only the checks with those statuses
+    (for example ``ack,ack_expired``); the score and counts are unchanged."""
+    wanted = _statuses(status)
     try:
         report = _score_by_id(dag_id)
     except Exception as exc:
         raise _server_error(f"failed to score DAG {dag_id}", exc) from None
     if report is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
-    return report
+    return only_statuses(report, wanted)
 
 
 def fleet_entry(
@@ -538,12 +569,18 @@ def fleet_entry(
 # Like Airflow's own DAG list: the sub-permissions are checked once for the page, and
 # get_authorized_dag_ids below narrows the list to the DAGs this user may read.
 @app.get("/api/fleet", dependencies=_require_dag_read(*NEEDS["fleet"], dag=False))
-def fleet(user: Annotated[Any, _user()]) -> dict[str, Any]:
-    """Scores for every active DAG the current user may read."""
+def fleet(user: Annotated[Any, _user()], status: StatusFilter = None) -> dict[str, Any]:
+    """Scores for every active DAG the current user may read.
+
+    ``status`` keeps only the DAGs with at least one check of those statuses (for
+    example ``ack`` for the DAGs that acknowledge a check).
+    """
     from airflow.api_fastapi.app import get_auth_manager
     from airflow.models.dag import DagModel
     from airflow.utils.session import create_session
     from sqlalchemy import select
+
+    wanted = _statuses(status)
 
     try:
         allowed = get_auth_manager().get_authorized_dag_ids(user=user, method="GET")
@@ -581,6 +618,8 @@ def fleet(user: Annotated[Any, _user()]) -> dict[str, Any]:
             )
             for dag_id, is_paused, owners, report in scored
         ]
+        if wanted:
+            dags = [d for d in dags if dag_has_status(d, wanted)]
     except Exception as exc:
         raise _server_error("failed to build fleet view", exc) from None
     return {"dags": dags, "truncated": len(rows) >= FLEET_LIMIT}

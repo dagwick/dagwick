@@ -75,6 +75,10 @@ The response looks like this (one entry per active DAG, up to 2,000;
   points fixing the check would add.
 - `expired_acks` counts the `# dagwick: ack ... until YYYY-MM-DD` comments
   whose date has passed. Those checks count again and are in `issues`.
+- `?status=ack` (or `ack_expired`, `fail`, `warn`, `pass`, `skip`; repeat it or
+  separate with commas) keeps only the DAGs with at least one check of those
+  statuses, for example the DAGs that acknowledge a check. An unknown status is
+  a `422`.
 - `health` covers finished runs in the last 30 days. `success_rate` is a
   percentage, or `null` without runs.
 - `reliability` is the DAG's run reliability level over the same 30 days

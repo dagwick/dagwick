@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 
+import { ACK_FILTER_LABEL, type AckFilter, matchesAck } from "./acks";
 import { fetchFleet, useLoad } from "./api";
 import { BRAND, VERSION } from "./brand";
 import { DagLink, Empty, GradeBadge, Loading, Mascot, MiniRing, ScoreRing, brandEyebrow } from "./components";
@@ -86,14 +87,48 @@ export function FleetView() {
   return <Fleet dags={data.dags} truncated={data.truncated} />;
 }
 
-/** The fleet page for a list already loaded (exported for tests). */
-export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated: boolean }) {
+/** The drill-down filters, which only narrow the list (the scope is applied before). */
+export interface RowFilters {
+  query?: string;
+  grade?: Grade;
+  issue?: string;
+  level?: FilterLevel;
+  ack?: AckFilter;
+}
+
+/** The rows the list shows, and the CSV holds: the DAGs that pass every filter, sorted. */
+export function fleetRows(dags: FleetDag[], filters: RowFilters, sort: Sort = "worst"): FleetDag[] {
+  const q = (filters.query ?? "").trim().toLowerCase();
+  const { grade, issue, level, ack } = filters;
+  return dags
+    .filter(
+      (d) =>
+        (!grade || d.grade === grade) &&
+        (!issue || d.issues.some((i) => i.id === issue)) &&
+        (!level || d.reliability?.level === level) &&
+        matchesAck(d, ack) &&
+        (!q || d.dag_id.toLowerCase().includes(q) || d.owners.toLowerCase().includes(q)),
+    )
+    .sort(BY[sort]);
+}
+
+/** The fleet page for a list already loaded (exported for tests; `ack` is the ack filter it opens with). */
+export function Fleet({
+  dags: fleet,
+  truncated,
+  ack: initialAck,
+}: {
+  dags: FleetDag[];
+  truncated: boolean;
+  ack?: AckFilter;
+}) {
   const seasonState = useSeason();
   const season = seasonState.season;
   const [query, setQuery] = useState("");
   const [grade, setGrade] = useState<Grade>();
   const [issue, setIssue] = useState<{ id: string; title: string }>();
   const [level, setLevel] = useState<FilterLevel>();
+  const [ack, setAck] = useState<AckFilter | undefined>(initialAck);
   const [sort, setSort] = useState<Sort>("worst");
   const [scope, setScopeState] = useState<Scope>(() => readScope(window.location.search));
 
@@ -104,6 +139,7 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
     setGrade(undefined);
     setIssue(undefined);
     setLevel(undefined);
+    setAck(undefined);
     const { pathname, search, hash } = window.location;
     window.history.replaceState(window.history.state, "", pathname + writeScope(search, next) + hash);
   };
@@ -140,20 +176,13 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
     return [...by.values()].sort((a, b) => b.dags - a.dags || b.fails - a.fails).slice(0, MAX_COMMON);
   }, [dags]);
 
-  const rows = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return dags
-      .filter(
-        (d) =>
-          (!grade || d.grade === grade) &&
-          (!issue || d.issues.some((i) => i.id === issue.id)) &&
-          (!level || d.reliability?.level === level) &&
-          (!q || d.dag_id.toLowerCase().includes(q) || d.owners.toLowerCase().includes(q)),
-      )
-      .sort(BY[sort]);
-  }, [dags, query, grade, issue, level, sort]);
+  const rows = useMemo(
+    () => fleetRows(dags, { query, grade, issue: issue?.id, level, ack }, sort),
+    [dags, query, grade, issue, level, ack, sort],
+  );
+  const toggleAck = (next: AckFilter) => setAck(ack === next ? undefined : next);
 
-  const filtered = Boolean(grade || issue || level || query.trim());
+  const filtered = Boolean(grade || issue || level || ack || query.trim());
 
   if (dags.length === 0)
     return (
@@ -192,9 +221,24 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
             <Stat value={(Math.floor(avg * 10) / 10).toFixed(1)} label="average score" />
             <Stat value={needsCare} label="need care (C–F)" tone={needsCare ? "fail" : undefined} />
             <Stat value={healthy} label="healthy (A–B)" tone={healthy ? "pass" : undefined} />
-            {acknowledged > 0 && <Stat value={acknowledged} label="acknowledged" />}
+            {acknowledged > 0 && (
+              <Stat
+                value={acknowledged}
+                label="acknowledged"
+                active={ack === "acknowledged"}
+                onClick={() => toggleAck("acknowledged")}
+                tip="Show only the DAGs that acknowledge a check"
+              />
+            )}
             {expiredAcks > 0 && (
-              <Stat value={expiredAcks} label={expiredAcks === 1 ? "ack expired" : "acks expired"} tone="fail" />
+              <Stat
+                value={expiredAcks}
+                label={expiredAcks === 1 ? "ack expired" : "acks expired"}
+                tone="fail"
+                active={ack === "expired"}
+                onClick={() => toggleAck("expired")}
+                tip="Show only the DAGs with an ack that has expired"
+              />
             )}
           </div>
         </div>
@@ -288,6 +332,7 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
               {grade && <FilterChip onClear={() => setGrade(undefined)}>Grade {grade}</FilterChip>}
               {issue && <FilterChip onClear={() => setIssue(undefined)}>{issue.title}</FilterChip>}
               {level && <FilterChip onClear={() => setLevel(undefined)}>{LEVEL_LABEL[level]}</FilterChip>}
+              {ack && <FilterChip onClear={() => setAck(undefined)}>{ACK_FILTER_LABEL[ack]}</FilterChip>}
               {query.trim() && <FilterChip onClear={() => setQuery("")}>“{query.trim()}”</FilterChip>}
             </div>
           )}
@@ -408,12 +453,40 @@ export function Fleet({ dags: fleet, truncated }: { dags: FleetDag[]; truncated:
   );
 }
 
-function Stat({ value, label, tone }: { value: ReactNode; label: string; tone?: "pass" | "fail" }) {
-  return (
-    <div className={`dagwick-stat${tone ? ` dagwick-stat--${tone}` : ""}`}>
+/** A hero figure; with `onClick` it is a filter toggle (the ack stats). */
+export function Stat({
+  value,
+  label,
+  tone,
+  active,
+  onClick,
+  tip,
+}: {
+  value: ReactNode;
+  label: string;
+  tone?: "pass" | "fail";
+  active?: boolean;
+  onClick?: () => void;
+  tip?: string;
+}) {
+  const className = `dagwick-stat${tone ? ` dagwick-stat--${tone}` : ""}`;
+  const body = (
+    <>
       <span className="dagwick-stat-value">{value}</span>
       <span className="dagwick-stat-label">{label}</span>
-    </div>
+    </>
+  );
+  if (!onClick) return <div className={className}>{body}</div>;
+  return (
+    <button
+      type="button"
+      className={`${className} dagwick-stat--filter${active ? " is-active" : ""}`}
+      onClick={onClick}
+      aria-pressed={Boolean(active)}
+      title={tip}
+    >
+      {body}
+    </button>
   );
 }
 

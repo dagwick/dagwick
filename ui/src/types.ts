@@ -12,7 +12,7 @@ export interface CheckResult {
   points: number;
   items: string[];
   example: string;
-  /** Why the DAG breaks this check on purpose (status "ack"). */
+  /** Why the DAG breaks this check on purpose (status "ack"), also kept once the ack expired. */
   ack_reason: string;
   /** Why a "# dagwick: ack" comment for this check was ignored. */
   ack_note: string;

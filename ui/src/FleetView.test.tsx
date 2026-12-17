@@ -2,7 +2,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { summarise } from "./fleetReliability";
-import { Fleet, LevelMark, ReliabilitySummary, RowReliability, sortOptions } from "./FleetView";
+import { fleetCsv } from "./csv";
+import { Fleet, LevelMark, ReliabilitySummary, RowReliability, fleetRows, sortOptions } from "./FleetView";
 import type { FleetDag, FleetReliability, ReliabilityLevelName } from "./types";
 
 // No browser in these tests: the page reads only the URL's query and builds links against the base URI.
@@ -215,5 +216,52 @@ describe("the summary's filter chips", () => {
     const html = renderToStaticMarkup(<ReliabilitySummary summary={summarise([FLEET[2]])} onLevel={() => {}} />);
     expect(html).not.toContain("Most time lost");
     expect(text(html)).toContain("nothing lost to retries and queues");
+  });
+});
+
+describe("the ack filters (#206)", () => {
+  const counts = (ack: number) => ({ pass: 1, warn: 0, fail: 0, skip: 0, ack });
+  const ACKS: FleetDag[] = [
+    { ...dag("acked", 90), counts: counts(2) },
+    { ...dag("expired", 70), counts: counts(0), expired_acks: 1 },
+    { ...dag("both", 80), counts: counts(1), expired_acks: 2 },
+    dag("plain", 95),
+  ];
+  const names = (html: string) => [...html.matchAll(/class="dagwick-row-name">([^<]+)</g)].map((m) => m[1]);
+
+  it("turn the acknowledged and acks expired stats into toggles", () => {
+    const html = draw(ACKS);
+    expect(html).toMatch(/<button type="button" class="dagwick-stat dagwick-stat--filter" aria-pressed="false" title="Show only the DAGs that acknowledge a check"><span class="dagwick-stat-value">3<\/span><span class="dagwick-stat-label">acknowledged</);
+    expect(html).toMatch(/class="dagwick-stat dagwick-stat--fail dagwick-stat--filter" aria-pressed="false"[^>]*><span class="dagwick-stat-value">3<\/span><span class="dagwick-stat-label">acks expired</);
+    expect(names(html)).toHaveLength(4);
+    expect(html).not.toContain("dagwick-fchip");
+  });
+
+  it("narrow the list to the DAGs with an ack, shown as a chip", () => {
+    const html = renderToStaticMarkup(<Fleet dags={ACKS} truncated={false} ack="acknowledged" />);
+    expect(names(html)).toEqual(["both", "acked"]);
+    expect(html).toMatch(/dagwick-stat--filter is-active" aria-pressed="true"[^>]*><span class="dagwick-stat-value">3<\/span><span class="dagwick-stat-label">acknowledged/);
+    expect(text(html)).toContain("2 of 4 DAGs");
+    expect(text(html)).toContain("Acknowledged ✕");
+  });
+
+  it("narrow the list to the DAGs with an expired ack", () => {
+    const html = renderToStaticMarkup(<Fleet dags={ACKS} truncated={false} ack="expired" />);
+    expect(names(html)).toEqual(["expired", "both"]);
+    expect(text(html)).toContain("Ack expired ✕");
+  });
+
+  it("are plain figures, not buttons, for the other stats", () => {
+    const html = draw(ACKS);
+    expect(html).toContain('<div class="dagwick-stat"><span class="dagwick-stat-value">4</span><span class="dagwick-stat-label">DAGs</span></div>');
+  });
+
+  it("apply with the other filters, and to the CSV", () => {
+    expect(fleetRows(ACKS, { ack: "acknowledged" }).map((d) => d.dag_id)).toEqual(["both", "acked"]);
+    expect(fleetRows(ACKS, { ack: "expired", grade: "B" }).map((d) => d.dag_id)).toEqual(["both"]);
+    expect(fleetRows(ACKS, { ack: "acknowledged", query: "ACK" }).map((d) => d.dag_id)).toEqual(["acked"]);
+    expect(fleetRows(ACKS, {}).map((d) => d.dag_id)).toEqual(["expired", "both", "acked", "plain"]);
+    const csv = fleetCsv(fleetRows(ACKS, { ack: "expired" })).split("\r\n");
+    expect(csv.slice(1, -1).map((r) => r.split(",")[0])).toEqual(["expired", "both"]);
   });
 });

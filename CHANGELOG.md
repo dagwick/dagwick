@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Filter by acknowledged checks** (#206), so acks can be reviewed before they
+  turn into permanent debt. On the fleet page, the **acknowledged** and **acks
+  expired** figures are filters (shown as chips next to grade, issue and search,
+  cleared with the owner/tag scope), and **Download CSV** honours them; the CSV
+  gains an `acknowledged_checks` column. The DAG tab has an **Acknowledged** tab
+  listing the acknowledged checks with their reason and end date, and the
+  expired acks. `dagwick check --only-acks` lists only those, with the line of
+  each `# dagwick: ack` comment, in every `--format` (in SARIF an ack is a
+  suppressed result); the score and exit status don't change. `/api/score` and
+  `/api/fleet` take an optional `status` filter (`pass`, `warn`, `fail`, `skip`,
+  `ack`, `ack_expired`; repeat it or separate with commas). An expired ack now
+  keeps its `ack_reason`, so it can be reviewed.
 - **`dagwick check --static`: check DAG files without Airflow** (#194, part
   of #193). It reads the files with `ast` and never imports them or Airflow, so
   it runs on Airflow 2 and in CI jobs without Airflow. It finds `DAG(...)`,
