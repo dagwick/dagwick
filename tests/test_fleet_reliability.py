@@ -91,14 +91,14 @@ def test_version_facts_of_anything_else_are_empty(data):
 
 
 def test_the_fleet_says_what_each_dag_tab_says(airflow_db):
-    _seed(airflow_db, "steady", runs=8, failed=())
+    _seed(airflow_db, "steady", runs=12, failed=())
     _seed(airflow_db, "shaky", runs=10, failed=(2,))  # 90 %: at risk, not unreliable
-    _seed(airflow_db, "broken", runs=8, failed=(0,))
+    _seed(airflow_db, "broken", runs=12, failed=(0,))
     _seed(airflow_db, "new", runs=3)
     ids = ["steady", "shaky", "broken", "new"]
     fleet = fleet_reliability(ids, {d: version_facts(_data(d), NOW) for d in ids}, NOW)
     levels = {d: _same_as_the_dag_tab(d, fleet)[1]["level"] for d in ids}
-    # Every newest run retried a task: 2 of 16 task instances, too many for Reliable.
+    # Every newest run retried a task: 2 of 24 task instances, too many for Reliable.
     assert levels == {
         "steady": "at_risk",
         "shaky": "at_risk",
@@ -130,7 +130,7 @@ def test_time_lost_is_estimated_from_the_newest_runs(airflow_db):
 
 
 def test_stale_data_is_unreliable_on_the_fleet_as_on_the_dag_tab(airflow_db):
-    _seed(airflow_db, "hourly", runs=8, failed=(), timetable=HOURLY)
+    _seed(airflow_db, "hourly", runs=12, failed=(), timetable=HOURLY)
     later = NOW + timedelta(days=1)  # no run for a day, on an hourly schedule
     facts = {"hourly": version_facts(_data("hourly", timetable=HOURLY), later)}
     fleet = fleet_reliability(["hourly"], facts, later)
@@ -143,14 +143,19 @@ def test_stale_data_is_unreliable_on_the_fleet_as_on_the_dag_tab(airflow_db):
     assert on_time["hourly"]["level"] != "unreliable"
 
 
-def test_the_window_is_the_dag_tabs_newest_runs(airflow_db, monkeypatch):
-    # The DAG tab reads at most MAX_RUNS runs, newest first: so does the fleet.
+def test_every_run_of_the_window_counts_past_max_runs(airflow_db, monkeypatch):
+    # The DAG tab charts at most MAX_RUNS runs but counts all of them, as the fleet does.
     monkeypatch.setattr(reliability, "MAX_RUNS", 6)
-    _seed(airflow_db, "busy", runs=9, failed=(7, 8))  # both failures are older than 6 runs
+    _seed(airflow_db, "busy", runs=12, failed=(10, 11))  # both failures are older than 6 runs
     fleet = fleet_reliability(["busy"], {"busy": version_facts(_data("busy"), NOW)}, NOW)
     tab, mine = _same_as_the_dag_tab("busy", fleet)
-    assert mine["runs"] == 6
-    assert tab["summary"]["failed"] == 0
+    assert mine["runs"] == 12
+    assert (tab["window"]["runs"], tab["window"]["chart_runs"]) == (12, 6)
+    assert tab["window"]["truncated"]
+    summary = tab["summary"]
+    assert (summary["succeeded"], summary["failed"]) == (10, 2)
+    assert summary["last_failure"] is not None  # older than the charted runs, still found
+    assert summary["tasks_finished"] > 0
 
 
 def test_a_dag_without_runs_has_not_enough_runs(airflow_db):

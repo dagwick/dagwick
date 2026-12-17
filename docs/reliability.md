@@ -26,10 +26,11 @@ off the critical path and two tasks queueing on a one-slot pool.
 
 ## What is read
 
-- **Runs:** the finished runs (`success` or `failed`) of the last 30 days, newest
-  first, at most **500**. Every number in the summary strip and the level comes from
-  these. When a DAG has more, the window says so (`truncated`) and the success count
-  shows a "+" ("490/500+").
+- **Runs:** every finished run (`success` or `failed`) of the last 30 days. The
+  summary strip and the level count all of them, however often the DAG runs: past
+  **500** runs they are counted with SQL instead of read one by one. Duration drift
+  reads the newest **500** (`chart_runs`; `truncated` says the window had more), so a
+  DAG that runs every minute doesn't slow the page down.
 - **Tries:** every try of every task of the newest **60** of those runs, earlier
   tries included (`task_instance_history` on Airflow 3.1 to 3.3, archived
   `task_instance` rows on 3.4). The critical path, time lost and retry outcomes use
@@ -39,7 +40,8 @@ off the critical path and two tasks queueing on a one-slot pool.
   so a run is read against the tasks it really had. Runs whose version Airflow
   didn't record use the latest graph.
 
-All of it in at most four read-only queries. Nothing is written and no DAG code
+All of it in at most four read-only queries (four more, all counts, for a DAG with more
+than 500 runs in the window). Nothing is written and no DAG code
 runs.
 
 When the DAG is paused, a note under the title says so: the numbers cover the runs
@@ -52,7 +54,7 @@ enough runs**. The first rule that matches wins:
 
 | Level | When |
 | --- | --- |
-| Not enough runs | fewer than **5** finished runs in the 30 days |
+| Not enough runs | fewer than **10** finished runs in the 30 days |
 | Unreliable | the last finished run failed, **or** under **90 %** of runs succeeded, **or** the data is stale (below) |
 | Reliable | at least **98 %** of runs succeeded, **and** under **2 %** of tasks retried, **and** no failed run in the last **7** days |
 | At risk | everything else |
@@ -75,7 +77,7 @@ Every number in the table is a setting. Set only the ones you want to change:
 
 ```ini
 [dagwick]
-reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2, quiet_days:7, min_runs:5
+reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2, quiet_days:7, min_runs:10
 ```
 
 or the environment variable `AIRFLOW__DAGWICK__RELIABILITY` with the same value.
@@ -86,7 +88,7 @@ or the environment variable `AIRFLOW__DAGWICK__RELIABILITY` with the same value.
 | `unreliable_success` | 90 | Unreliable below this success rate (%) |
 | `reliable_retry_rate` | 2 | Reliable needs a retry rate below this (%) |
 | `quiet_days` | 7 | Reliable needs no failed run in this many days |
-| `min_runs` | 5 | fewer finished runs than this: Not enough runs |
+| `min_runs` | 10 | fewer finished runs than this: Not enough runs |
 
 The percentages take 0 to 100; `quiet_days` and `min_runs` take whole numbers from 1.
 An unknown name or an invalid value is logged and ignored, and that threshold keeps
@@ -231,8 +233,8 @@ adds **Least reliable** and **Most time lost** to the Sort menu, and has filter 
 1h 42m lost to retries and queues in 30 days", with the three DAGs that lost the most
 linked.
 
-- **The level is the DAG tab's**, from the same rules and the same counts (the newest
-  500 finished runs of the last 30 days).
+- **The level is the DAG tab's**, from the same rules and the same counts (every
+  finished run of the last 30 days).
 - **Time lost is estimated from each DAG's newest 10 runs**, not 60, and scaled to its
   window, using its latest task graph. The tooltip says when a figure is an estimate.
   It can differ a little from the DAG tab's, which reads more runs.

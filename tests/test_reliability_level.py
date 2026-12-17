@@ -55,14 +55,14 @@ def codes(result) -> list[str]:
 # Each case: the runs, the freshness, the expected level and reason codes. The first
 # rule that matches wins: not enough runs, unreliable, reliable, at risk.
 CASES = {
-    "4 runs: not enough": (runs("ssss"), None, "not_enough_runs", ["not_enough_runs"]),
-    "4 runs, all failed: still not enough": (
-        runs("ffff"),
+    "9 runs: not enough": (runs("s" * 9), None, "not_enough_runs", ["not_enough_runs"]),
+    "9 runs, all failed: still not enough": (
+        runs("f" * 9),
         None,
         "not_enough_runs",
         ["not_enough_runs"],
     ),
-    "5 runs: enough": (runs("sssss"), None, "reliable", None),
+    "10 runs: enough": (runs("s" * 10), None, "reliable", None),
     "last run failed": (runs("f" + "s" * 49), None, "unreliable", ["last_run_failed"]),
     "success rate below 90%": (
         old_failures(89, 11),
@@ -78,21 +78,21 @@ CASES = {
     ),
     "success rate exactly 98%: reliable": (old_failures(49, 1), None, "reliable", None),
     "success rate 97.9%: at risk": (old_failures(46, 1), None, "at_risk", ["success_rate"]),
-    "stale": (runs("sssss"), {**FRESH, "stale": True}, "unreliable", ["stale"]),
+    "stale": (runs("s" * 10), {**FRESH, "stale": True}, "unreliable", ["stale"]),
     "no schedule: never stale": (
-        runs("sssss"),
+        runs("s" * 10),
         {**FRESH, "scheduled": False, "no_schedule_reason": "manual", "stale": True},
         "reliable",
         None,
     ),
     "retry rate 2%: at risk": (
-        runs("sssss", retried=10, tasks=100),
+        runs("s" * 10, retried=20, tasks=100),
         None,
         "at_risk",
         ["retry_rate"],
     ),
     "retry rate just under 2%: reliable": (
-        runs("sssss", retried=9, tasks=100),
+        runs("s" * 10, retried=19, tasks=100),
         None,
         "reliable",
         None,
@@ -140,8 +140,8 @@ def test_at_risk_names_only_the_rules_it_failed():
 
 
 def test_retry_rate_reason_text():
-    result = reliability_level(runs("sssss", retried=20, tasks=100), [], NOW, {})
-    # 20 of 500 task instances: 4%.
+    result = reliability_level(runs("s" * 10, retried=40, tasks=100), [], NOW, {})
+    # 40 of 1000 task instances: 4%.
     assert result["reasons"] == [{"code": "retry_rate", "text": "4% of tasks retried"}]
 
 
@@ -156,11 +156,11 @@ def test_reliable_lists_what_it_passed():
 
 def test_not_enough_runs_text():
     result = reliability_level(runs("s"), [], NOW, {})
-    assert result["reasons"][0]["text"] == "1 finished run in 30 days; 5 needed"
+    assert result["reasons"][0]["text"] == "1 finished run in 30 days; 10 needed"
 
 
 def test_stale_text_names_the_last_success_and_the_schedule():
-    dag_runs = runs("sssss", hours=24)
+    dag_runs = runs("s" * 10, hours=24)
     result = reliability_level(dag_runs, [], NOW, {}, {**FRESH, "stale": True})
     assert result["reasons"] == [
         {"code": "stale", "text": "Last success 1 h ago; it runs hourly"},
@@ -182,7 +182,7 @@ def test_thresholds_come_from_the_settings():
 
 
 def test_runs_with_unknown_task_counts_have_no_retry_rate():
-    dag_runs = [Run(f"r{i}", "success", end=NOW - timedelta(days=i + 1)) for i in range(5)]
+    dag_runs = [Run(f"r{i}", "success", end=NOW - timedelta(days=i + 1)) for i in range(10)]
     assert reliability_level(dag_runs, [], NOW, {})["level"] == "reliable"
 
 

@@ -6,7 +6,7 @@
     weights = retries:20, tags:2              # check id:points (positive whole numbers)
     grades = A:90, B:75, C:60, D:40           # lowest score for each grade
     reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2,
-                  quiet_days:7, min_runs:5    # Run reliability level (never scored)
+                  quiet_days:7, min_runs:10   # Run reliability level (never scored)
 
 Each value can also be set with an env var, for example AIRFLOW__DAGWICK__WEIGHTS.
 Every setting is optional. An invalid value is logged and ignored: it never
@@ -233,7 +233,7 @@ DEFAULT_RELIABILITY: dict[str, float] = {
     "unreliable_success": 90.0,  # unreliable below this success rate (%)
     "reliable_retry_rate": 2.0,  # reliable only below this share of retried tasks (%)
     "quiet_days": 7,  # reliable only with no failed run in this many days
-    "min_runs": 5,  # fewer finished runs than this: not enough runs for a level
+    "min_runs": 10,  # fewer finished runs than this: not enough runs for a level
 }
 _PERCENTS = ("reliable_success", "unreliable_success", "reliable_retry_rate")
 

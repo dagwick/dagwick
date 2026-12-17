@@ -2,6 +2,7 @@
   "window": {
     "days": 30,
     "runs": 42,
+    "chart_runs": 42,
     "detail_runs": 42,
     "truncated": false,
     "generated_at": "2026-12-09T13:13:18.945507+00:00",
@@ -27,7 +28,7 @@
       "unreliable_success": 90.0,
       "reliable_retry_rate": 2.0,
       "quiet_days": 7,
-      "min_runs": 5
+      "min_runs": 10
     },
     "reason": null
   },

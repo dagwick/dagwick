@@ -1096,19 +1096,50 @@ def _recent_failures(runs: Iterable[Run], now: datetime, days: float) -> int:
     )
 
 
-def schedule_freshness(data: Any, runs: Sequence[Run], now: datetime) -> dict[str, Any]:
+@dataclass(frozen=True)
+class WindowTotals:
+    """Counts over every finished run of the window, read with SQL counts.
+
+    ``runs`` (the records) stop at MAX_RUNS, newest first, to keep the charts of a busy
+    DAG bounded; these don't, so the summary strip and the level count every run of the
+    last WINDOW_DAYS days however often the DAG runs. ``failed_recently`` counts the
+    failed runs that ended in the last ``quiet_days`` days. ``last_success`` and
+    ``last_failure`` are the newest of each, and ``first_run_after`` the oldest
+    ``run_after``, for the freshness of a DAG with more runs than MAX_RUNS.
+    """
+
+    runs: int
+    succeeded: int
+    failed: int
+    tasks_finished: int
+    tasks_retried: int
+    quiet_days: int
+    failed_recently: int
+    last_success: Run | None = None
+    last_failure: Run | None = None
+    first_run_after: datetime | None = None
+
+
+def schedule_freshness(
+    data: Any, runs: Sequence[Run], now: datetime, totals: WindowTotals | None = None
+) -> dict[str, Any]:
     """Is the data fresh? ``dagwick.freshness.assess`` (#149) over the window's runs, so
     no query is added: ``data`` is the serialized DAG and ``runs`` the finished runs.
 
-    The last success and the first run are the window's. A DAG whose last success is
-    older than the window has none here, and is stale once the window's first run is
-    more than two intervals old, as ``assess`` does for a DAG that never succeeded.
+    The last success and the first run are the window's: from ``totals`` when given (every
+    run of the window), else from ``runs``. A DAG whose last success is older than the
+    window has none here, and is stale once the window's first run is more than two
+    intervals old, as ``assess`` does for a DAG that never succeeded.
     """
     from dagwick.freshness import _timestamp, assess, read_schedule
 
     dag = (data or {}).get("dag") or {}
     successes = [r.end for r in runs if _state(r.state) == "success" and r.end is not None]
     afters = [r.run_after for r in runs if r.run_after is not None]
+    if totals is not None:
+        last = totals.last_success
+        successes = [last.end] if last is not None and last.end is not None else []
+        afters = [totals.first_run_after] if totals.first_run_after is not None else []
 
     def count_finished(since: datetime, until: datetime) -> int:
         lo, hi = _ts(since), _ts(until)
@@ -1139,33 +1170,62 @@ def summary(
     now: datetime,
     freshness: Mapping[str, Any] | None = None,
     settings: Mapping[str, Any] | None = None,
+    totals: WindowTotals | None = None,
 ) -> dict[str, Any]:
     """The numbers behind the summary strip (#169): over every run in the window.
-    A run whose task counts weren't read is left out of the retry rate. ``freshness``
-    comes from ``schedule_freshness``; None when the schedule could not be read."""
+    With ``totals`` the counts come from there (every run, past MAX_RUNS); else from
+    ``runs``. A run whose task counts weren't read is left out of the retry rate.
+    ``freshness`` comes from ``schedule_freshness``; None when the schedule could not
+    be read."""
     quiet_days = int(_thresholds(settings)["quiet_days"])
     runs = _newest_first(runs)
-    succeeded = sum(1 for r in runs if _state(r.state) == "success")
-    failed = sum(1 for r in runs if _state(r.state) == "failed")
-    counted = [r for r in runs if r.tasks_finished is not None and r.tasks_retried is not None]
-    finished = sum(r.tasks_finished or 0 for r in counted)
-    retried = sum(r.tasks_retried or 0 for r in counted)
+    counts = _window_counts(runs, now, quiet_days, totals)
     return {
-        "runs": len(runs),
-        "succeeded": succeeded,
-        "failed": failed,
-        "success_rate": _pct(succeeded, succeeded + failed),
-        "tasks_finished": finished,
-        "tasks_retried": retried,
-        "retry_rate": _pct(retried, finished),
+        "runs": counts.runs,
+        "succeeded": counts.succeeded,
+        "failed": counts.failed,
+        "success_rate": _pct(counts.succeeded, counts.succeeded + counts.failed),
+        "tasks_finished": counts.tasks_finished,
+        "tasks_retried": counts.tasks_retried,
+        "retry_rate": _pct(counts.tasks_retried, counts.tasks_finished),
         "last_run": _last(runs),
-        "last_failure": _last(runs, "failed"),
-        "last_success": _last(runs, "success"),
+        "last_failure": _last(runs, "failed") or _last_of(counts.last_failure),
+        "last_success": _last(runs, "success") or _last_of(counts.last_success),
         "quiet_days": quiet_days,
-        "failed_recently": _recent_failures(runs, now, quiet_days),
+        "failed_recently": counts.failed_recently,
         "freshness": dict(freshness) if freshness is not None else None,
-        "reason": None if runs else "no_runs",
+        "reason": None if counts.runs else "no_runs",
     }
+
+
+def _last_of(run: Run | None) -> dict[str, Any] | None:
+    return None if run is None else _last([run])
+
+
+def _window_counts(
+    runs: Sequence[Run], now: datetime, quiet_days: int, totals: WindowTotals | None
+) -> WindowTotals:
+    """``totals`` when given and counted with the same ``quiet_days``; else the same
+    counts from ``runs`` (all of the window's runs when it had at most MAX_RUNS)."""
+    if totals is not None and totals.quiet_days == quiet_days:
+        return totals
+    finished = [r for r in runs if _state(r.state) in FINISHED]
+    counted = [r for r in finished if r.tasks_finished is not None and r.tasks_retried is not None]
+    computed = WindowTotals(
+        runs=len(runs),
+        succeeded=sum(1 for r in finished if _state(r.state) == "success"),
+        failed=sum(1 for r in finished if _state(r.state) == "failed"),
+        tasks_finished=sum(r.tasks_finished or 0 for r in counted),
+        tasks_retried=sum(r.tasks_retried or 0 for r in counted),
+        quiet_days=quiet_days,
+        failed_recently=_recent_failures(finished, now, quiet_days),
+    )
+    if totals is None:
+        return computed
+    # Counted with another quiet_days: every count but the recent failures still holds.
+    return WindowTotals(
+        **{**totals.__dict__, "quiet_days": quiet_days, "failed_recently": computed.failed_recently}
+    )
 
 
 LEVELS = {
@@ -1319,22 +1379,25 @@ def reliability_level(
     now: datetime,
     settings: Mapping[str, Any] | None,
     freshness: Mapping[str, Any] | None = None,
+    totals: WindowTotals | None = None,
 ) -> dict[str, Any]:
     """The reliability level of a DAG from its window's runs (``decide_level`` has the
-    rules). ``tries`` is unused: the retry rate comes from the runs' counts, which cover
-    the whole window. A run whose task counts weren't read is left out of it."""
+    rules). With ``totals`` the counts cover every run of the window, past MAX_RUNS.
+    ``tries`` is unused: the retry rate comes from the runs' counts, which cover the
+    whole window. A run whose task counts weren't read is left out of it."""
     th = _thresholds(settings)
     finished = [r for r in _newest_first(runs) if _state(r.state) in FINISHED]
-    counted = [r for r in finished if r.tasks_finished is not None and r.tasks_retried is not None]
+    window = _window_counts(finished, now, int(th["quiet_days"]), totals)
     fresh = freshness or {}
     last_success = next((r for r in finished if _state(r.state) == "success"), None)
+    last_success = last_success or window.last_success
     counts = LevelCounts(
-        finished=len(finished),
-        succeeded=sum(1 for r in finished if _state(r.state) == "success"),
+        finished=window.succeeded + window.failed,
+        succeeded=window.succeeded,
         last_failed=bool(finished) and _state(finished[0].state) == "failed",
-        recent_failures=_recent_failures(finished, now, int(th["quiet_days"])),
-        tasks_finished=sum(r.tasks_finished or 0 for r in counted),
-        tasks_retried=sum(r.tasks_retried or 0 for r in counted),
+        recent_failures=window.failed_recently,
+        tasks_finished=window.tasks_finished,
+        tasks_retried=window.tasks_retried,
         stale=bool(fresh.get("stale")) and not fresh.get("no_schedule_reason"),
         last_success=None if last_success is None else last_success.end,
         interval=fresh.get("expected_interval_seconds"),
@@ -1778,11 +1841,15 @@ def summarise_reliability(
     pools: Mapping[str, int] | None = None,
     freshness: Mapping[str, Any] | None = None,
     paused: bool | None = None,
+    totals: WindowTotals | None = None,
 ) -> dict[str, Any]:
     """The ``/dagwick/api/reliability`` response from plain records: no database.
 
     ``runs`` are the window's finished runs and ``tries`` the tries of the newest
-    DETAIL_RUNS of them (others are ignored). ``graph`` is the latest task graph, of
+    DETAIL_RUNS of them (others are ignored). The summary strip and the level count
+    every run: ``totals`` when given (``read_reliability`` reads at most MAX_RUNS runs
+    and counts the rest with SQL), else all of ``runs``. The charts (duration drift,
+    retry outcomes) use the newest MAX_RUNS of them. ``graph`` is the latest task graph, of
     DAG version ``graph_version``; ``graphs`` the graphs of the versions runs used.
     ``limits`` and ``pools`` only feed the time-lost hints. ``settings`` holds section
     thresholds (``dagwick.settings.reliability`` for the level) and ``freshness`` is
@@ -1792,28 +1859,31 @@ def summarise_reliability(
     """
     settings = settings or {}
     graphs = graphs or {}
-    runs = _newest_first(runs)[:MAX_RUNS]
+    every = _newest_first(runs)
+    runs = every[:MAX_RUNS]
     detail = runs[:DETAIL_RUNS]
     ids = {r.run_id for r in detail}
     detail_tries = [t for t in tries if t.run_id in ids]
     paths = run_paths(detail, detail_tries, graph, graphs)
+    window_runs = totals.runs if totals is not None else len(every)
     return {
         "window": {
             "days": WINDOW_DAYS,
-            "runs": len(runs),
+            "runs": window_runs,
+            "chart_runs": len(runs),
             "detail_runs": len(detail),
-            "truncated": len(runs) >= MAX_RUNS,
+            "truncated": window_runs > len(runs),  # the charts use the newest MAX_RUNS
             "generated_at": _iso(now),
             "graph_version": graph_version,
             "graph_versions": _versions(detail, graph_version, graphs),
             "paused": paused,
         },
-        "level": reliability_level(runs, detail_tries, now, settings, freshness),
-        "summary": summary(runs, now, freshness, settings),
+        "level": reliability_level(every, detail_tries, now, settings, freshness, totals),
+        "summary": summary(every, now, freshness, settings, totals),
         "critical_path": critical_path(detail, detail_tries, graph, now, graphs),
         "drift": duration_drift(runs, detail_tries, graph, now, settings, graphs),
         "retries": retry_outcomes(runs, detail_tries, now, settings),
-        "time_lost": time_lost(detail, detail_tries, paths, len(runs), limits, pools),
+        "time_lost": time_lost(detail, detail_tries, paths, window_runs, limits, pools),
     }
 
 
@@ -1881,6 +1951,7 @@ class Records:
     pools: Mapping[str, int] = field(default_factory=dict)
     freshness: Mapping[str, Any] | None = None
     paused: bool | None = None
+    totals: WindowTotals | None = None  # every run of the window, when past MAX_RUNS
 
     def summarise(self, settings: Mapping[str, Any] | None = None) -> dict[str, Any]:
         return summarise_reliability(
@@ -1895,6 +1966,7 @@ class Records:
             pools=self.pools,
             freshness=self.freshness,
             paused=self.paused,
+            totals=self.totals,
         )
 
 
@@ -1903,14 +1975,22 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
     thresholds from Airflow's configuration. None when the DAG has no serialized version."""
     from dagwick.settings import reliability as reliability_settings
 
-    records = read_reliability(dag_id, now)
-    return None if records is None else records.summarise(reliability_settings())
+    settings = reliability_settings()
+    quiet_days = int(_thresholds(settings)["quiet_days"])
+    records = read_reliability(dag_id, now, quiet_days=quiet_days)
+    return None if records is None else records.summarise(settings)
 
 
-def read_reliability(dag_id: str, now: datetime | None = None) -> Records | None:
+def read_reliability(
+    dag_id: str, now: datetime | None = None, *, quiet_days: int | None = None
+) -> Records | None:
     """Read a DAG's runs, tries and task graphs (read-only) as plain records.
 
-    At most four queries, none per run or per task: the runs with their task counts;
+    The newest MAX_RUNS runs are read as records. When the window has more, its counts
+    come from ``read_totals`` (``quiet_days`` for the recent failures; default the
+    level's), so the summary and the level still cover every run.
+
+    A fixed number of queries, none per run or per task: the runs with their task counts;
     the detail runs' tries from ``task_instance`` (with pool sizes and reschedules);
     their earlier tries from ``task_instance_history`` where this Airflow has it (3.4
     keeps them as archived ``task_instance`` rows, read by the query before); and the
@@ -1969,6 +2049,11 @@ def read_reliability(dag_id: str, now: datetime | None = None) -> Records | None
             .order_by(DagRun.end_date.desc())
             .limit(MAX_RUNS)
         ).all()
+        totals = None
+        if len(rows) >= MAX_RUNS:  # more runs than the records hold: count them all
+            if quiet_days is None:
+                quiet_days = int(DEFAULT_RELIABILITY["quiet_days"])
+            totals = read_totals(session, dag_id, now, quiet_days)
         raw_versions = {_text(row[4]): row[4] for row in rows[:DETAIL_RUNS] if row[4] is not None}
         runs = [
             Run(
@@ -2042,7 +2127,7 @@ def read_reliability(dag_id: str, now: datetime | None = None) -> Records | None
         graphs = {_text(s.dag_version_id): task_graph(s.data) for s in stored[1:]}
 
     try:
-        fresh = schedule_freshness(latest, runs, now)
+        fresh = schedule_freshness(latest, runs, now, totals)
     except Exception:  # a timetable we cannot read must not hide the rest of the panel
         log.exception("dagwick: could not read the schedule of DAG %s", dag_id)
         fresh = None
@@ -2057,6 +2142,65 @@ def read_reliability(dag_id: str, now: datetime | None = None) -> Records | None
         pools=pools,
         freshness=fresh,
         paused=paused,
+        totals=totals,
+    )
+
+
+def read_totals(session: Any, dag_id: str, now: datetime, quiet_days: int) -> WindowTotals:
+    """Every finished run of a DAG's window, counted in SQL (read-only, four queries
+    whatever the number of runs): run counts, task counts, and the newest success and
+    failure. For a DAG with more runs than the records hold (MAX_RUNS)."""
+    from airflow.models.dagrun import DagRun
+    from airflow.models.taskinstance import TaskInstance
+    from sqlalchemy import and_, case, func, select
+
+    since = now - timedelta(days=WINDOW_DAYS)
+    quiet_since = now - timedelta(days=quiet_days)
+    run_after = getattr(DagRun, "run_after", None) or DagRun.logical_date
+    in_window = [DagRun.dag_id == dag_id, DagRun.state.in_(FINISHED), DagRun.end_date >= since]
+    ok, bad = DagRun.state == "success", DagRun.state == "failed"
+    n, succeeded, failed, recent, first_after = session.execute(
+        select(
+            func.count(),
+            func.sum(case((ok, 1), else_=0)),
+            func.sum(case((bad, 1), else_=0)),
+            func.sum(case((and_(bad, DagRun.end_date >= quiet_since), 1), else_=0)),
+            func.min(run_after),
+        ).where(*in_window)
+    ).one()
+    ti = TaskInstance
+    live = [ti.state.in_(FINISHED)]
+    if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
+        live.append(ti.working_set.is_(True))
+    tasks, retried = session.execute(
+        select(func.count(), func.sum(case((ti.try_number > 1, 1), else_=0)))
+        .select_from(ti)
+        .join(DagRun, and_(DagRun.dag_id == ti.dag_id, DagRun.run_id == ti.run_id))
+        .where(*in_window, *live)
+    ).one()
+
+    def newest(state: Any) -> Run | None:
+        row = session.execute(
+            select(DagRun.run_id, DagRun.state, DagRun.start_date, DagRun.end_date)
+            .where(*in_window, state)
+            .order_by(DagRun.end_date.desc())
+            .limit(1)
+        ).first()
+        if row is None:
+            return None
+        return Run(run_id=row[0], state=_state(row[1]) or "", start=row[2], end=row[3])
+
+    return WindowTotals(
+        runs=int(n or 0),
+        succeeded=int(succeeded or 0),
+        failed=int(failed or 0),
+        tasks_finished=int(tasks or 0),
+        tasks_retried=int(retried or 0),
+        quiet_days=quiet_days,
+        failed_recently=int(recent or 0),
+        last_success=newest(ok),
+        last_failure=newest(bad),
+        first_run_after=first_after,
     )
 
 
@@ -2122,7 +2266,7 @@ def fleet_reliability(
     """dag_id -> its reliability level and time lost, for the fleet page (#176).
 
     At most five queries for any number of DAGs, read-only: the window's run counts
-    per DAG (its newest MAX_RUNS finished runs, as on the DAG tab), the task counts of
+    per DAG (every finished run of the window, as on the DAG tab), the task counts of
     those runs, the newest FLEET_DETAIL_RUNS runs of each DAG, their tries, and their
     earlier tries where this Airflow keeps them apart (3.1-3.3). ``facts`` are each
     DAG's latest ``VersionFacts`` (None when unknown: then it is never stale and its
@@ -2172,7 +2316,6 @@ def fleet_reliability(
         .subquery()
     )
     r = ranked.c
-    in_window = r.n <= MAX_RUNS
     ok, bad = r.state == "success", r.state == "failed"
     ti = TaskInstance
     detail = select(r.dag_id, r.run_id).where(r.n <= FLEET_DETAIL_RUNS).subquery()
@@ -2190,9 +2333,7 @@ def fleet_reliability(
                     func.max(case((ok, r.end_date))),
                     func.max(case((bad, r.end_date))),
                     func.min(r.run_after),
-                )
-                .where(in_window)
-                .group_by(r.dag_id)
+                ).group_by(r.dag_id)
             ).all()
         }
         live = [ti.state.in_(FINISHED)]
@@ -2204,7 +2345,7 @@ def fleet_reliability(
                 select(r.dag_id, func.count(), func.sum(case((ti.try_number > 1, 1), else_=0)))
                 .select_from(ranked)
                 .join(ti, and_(ti.dag_id == r.dag_id, ti.run_id == r.run_id))
-                .where(in_window, *live)
+                .where(*live)
                 .group_by(r.dag_id)
             ).all()
         }
