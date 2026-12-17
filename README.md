@@ -13,6 +13,9 @@ dagwick check dags/ --min-grade C   # grade every DAG from A to F
 dagwick fix dags/ --write           # fix what can be fixed safely
 ```
 
+New to Dagwick? [Your Airflow DAG passed code review. It will still break at 3am](https://medium.com/@sakoranj2001/your-airflow-dag-passed-code-review-it-will-still-break-at-3am-9923287077b7)
+is a short tour of what it checks and why.
+
 ![Dagwick: grade your Airflow DAGs from A to F, right inside the Airflow UI](https://raw.githubusercontent.com/dagwick/dagwick/main/docs/banner.png)
 
 ![Dagwick in 15 seconds: a DAG's Dagwick tab with its score, run health and score history, then the fleet page filtered by a common issue](https://raw.githubusercontent.com/dagwick/dagwick/main/docs/demo.gif)
