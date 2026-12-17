@@ -1,0 +1,514 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Dagwick Run reliability (GET /dagwick/api/reliability)",
+  "description": "The Run reliability response (#165). Every section has a reason: null when it was worked out, else why not. Sections a later issue fills in (#171) are only their reason so far. Durations are seconds; timestamps ISO 8601 UTC. Not every test document has every key, so the top level requires none; tests/test_reliability_data.py checks the full response has them all.",
+  "type": "object",
+  "properties": {
+    "window": { "$ref": "#/$defs/window" },
+    "level": { "$ref": "#/$defs/level" },
+    "summary": { "$ref": "#/$defs/summary" },
+    "critical_path": { "$ref": "#/$defs/critical_path" },
+    "drift": { "$ref": "#/$defs/drift" },
+    "retries": { "$ref": "#/$defs/retries" },
+    "time_lost": { "$ref": "#/$defs/time_lost" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "timestamp": { "type": ["string", "null"], "format": "date-time" },
+    "reason": {
+      "description": "null when the section was worked out, else why not.",
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "window": {
+      "description": "What the response is based on (#167).",
+      "type": "object",
+      "properties": {
+        "days": { "type": "integer", "minimum": 1 },
+        "runs": { "description": "Every finished run in the window: the summary and the level count them all.", "type": "integer", "minimum": 0 },
+        "chart_runs": { "description": "The newest runs the charts (duration drift, retry outcomes) read, at most 500.", "type": "integer", "minimum": 0 },
+        "detail_runs": { "description": "The newest runs whose tries were read, at most 60.", "type": "integer", "minimum": 0 },
+        "truncated": { "description": "The window had more finished runs than the charts read (chart_runs < runs).", "type": "boolean" },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "graph_version": { "description": "The DAG version of the latest task graph.", "type": ["string", "null"] },
+        "graph_versions": {
+          "description": "Detail runs read with the latest graph, with an older version's graph, and with the latest because their version is unknown.",
+          "type": "object",
+          "properties": {
+            "latest": { "type": "integer", "minimum": 0 },
+            "older": { "type": "integer", "minimum": 0 },
+            "unknown": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["latest", "older", "unknown"],
+          "additionalProperties": false
+        },
+        "paused": {
+          "description": "Whether the DAG is paused now, for the panel's note; null when unknown.",
+          "type": ["boolean", "null"]
+        }
+      },
+      "required": ["days", "runs", "chart_runs", "detail_runs", "truncated", "generated_at", "graph_version", "graph_versions", "paused"],
+      "additionalProperties": false
+    },
+    "retries": {
+      "description": "Retry outcomes (#172): per task that retried in the detail runs, whether its retries recovered it or ran out. Failing first, then by retry overhead.",
+      "type": "object",
+      "properties": {
+        "tasks": { "type": "array", "items": { "$ref": "#/$defs/retry_task" } },
+        "flaky_runs": {
+          "description": "Failed runs followed by a successful run of the same DAG version; null when no run records its version.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "recovered": { "type": "integer", "minimum": 0 },
+                "failed": { "type": "integer", "minimum": 0 }
+              },
+              "required": ["recovered", "failed"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "required": ["tasks", "flaky_runs", "reason"],
+      "additionalProperties": false
+    },
+    "retry_task": {
+      "type": "object",
+      "properties": {
+        "task_id": { "type": "string" },
+        "pattern": { "enum": ["failing", "flaky", "occasional"] },
+        "retried": { "description": "Task instances that retried (mapped: per map index).", "type": "integer", "minimum": 1 },
+        "recovered": { "type": "integer", "minimum": 0 },
+        "exhausted": { "type": "integer", "minimum": 0 },
+        "retried_runs": { "description": "Detail runs in which it retried.", "type": "integer", "minimum": 1 },
+        "runs": { "description": "Detail runs in which it ran.", "type": "integer", "minimum": 1 },
+        "mapped": { "description": "Map indexes that retried; null for a task that isn't mapped.", "type": ["integer", "null"], "minimum": 1 },
+        "overhead_seconds": { "$ref": "#/$defs/seconds" },
+        "marks": {
+          "description": "One per retried instance, oldest first; at most the newest 20.",
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "outcome": { "enum": ["recovered", "exhausted"] },
+              "run_id": { "type": "string" },
+              "map_index": { "type": "integer" }
+            },
+            "required": ["outcome", "run_id", "map_index"],
+            "additionalProperties": false
+          }
+        },
+        "latest": {
+          "description": "The newest retried instance's final try, for its log.",
+          "type": "object",
+          "properties": {
+            "run_id": { "type": "string" },
+            "map_index": { "type": "integer" },
+            "try_number": { "type": "integer", "minimum": 2 }
+          },
+          "required": ["run_id", "map_index", "try_number"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["task_id", "pattern", "retried", "recovered", "exhausted", "retried_runs", "runs", "mapped", "overhead_seconds", "marks", "latest"],
+      "additionalProperties": false
+    },
+    "drift_period": {
+      "type": "object",
+      "properties": {
+        "runs": { "description": "Successful runs in the period.", "type": "integer", "minimum": 0 },
+        "detail_runs": {
+          "description": "Of those, the runs whose tries were read: the rows come from these.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "typical_seconds": { "$ref": "#/$defs/seconds" },
+        "from": { "$ref": "#/$defs/timestamp" },
+        "to": { "$ref": "#/$defs/timestamp" }
+      },
+      "required": ["runs", "detail_runs", "typical_seconds", "from", "to"],
+      "additionalProperties": false
+    },
+    "drift": {
+      "description": "Duration drift (#171): the change in the typical run (median of successful runs), split into what caused it. The rows add up to change_seconds.",
+      "type": "object",
+      "properties": {
+        "periods": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": {
+              "description": "days: the last recent_days against the rest of the window. runs: a busy DAG's older half of runs against its newer half.",
+              "enum": ["days", "runs"]
+            },
+            "recent_days": { "type": "integer", "minimum": 1 },
+            "prior": { "$ref": "#/$defs/drift_period" },
+            "recent": { "$ref": "#/$defs/drift_period" }
+          },
+          "required": ["kind", "recent_days", "prior", "recent"],
+          "additionalProperties": false
+        },
+        "change_seconds": { "type": ["number", "null"] },
+        "change_pct": { "type": ["number", "null"] },
+        "stable": { "type": "boolean" },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "enum": ["task", "retries", "waiting", "gaps", "others", "unattributed"] },
+              "task_id": { "type": ["string", "null"] },
+              "seconds": { "description": "Signed: positive made the run slower.", "type": "number" },
+              "prior_seconds": { "$ref": "#/$defs/seconds" },
+              "recent_seconds": { "$ref": "#/$defs/seconds" },
+              "count": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["kind", "task_id", "seconds"],
+            "additionalProperties": false
+          }
+        },
+        "takeaway": {
+          "type": ["object", "null"],
+          "properties": {
+            "kind": { "enum": ["whole", "main", "waiting", "spread"] },
+            "task_id": { "type": ["string", "null"] },
+            "text": { "type": "string", "minLength": 1 }
+          },
+          "required": ["kind", "task_id", "text"],
+          "additionalProperties": false
+        },
+        "change_point": {
+          "type": ["object", "null"],
+          "properties": {
+            "date": { "type": "string", "format": "date" },
+            "explains_pct": { "type": "integer" }
+          },
+          "required": ["date", "explains_pct"],
+          "additionalProperties": false
+        },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "required": ["periods", "change_seconds", "change_pct", "stable", "rows", "takeaway", "change_point", "reason"],
+      "additionalProperties": false
+    },
+    "last_run": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "run_id": { "type": "string" },
+            "state": { "type": ["string", "null"] },
+            "end": { "$ref": "#/$defs/timestamp" }
+          },
+          "required": ["run_id", "state", "end"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "summary": {
+      "description": "Counts over every run in the window (#167; #169 adds to it).",
+      "type": "object",
+      "properties": {
+        "runs": { "type": "integer", "minimum": 0 },
+        "succeeded": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "success_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "tasks_finished": { "type": "integer", "minimum": 0 },
+        "tasks_retried": { "type": "integer", "minimum": 0 },
+        "retry_rate": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+        "last_run": { "$ref": "#/$defs/last_run" },
+        "last_failure": { "$ref": "#/$defs/last_run" },
+        "last_success": { "$ref": "#/$defs/last_run" },
+        "quiet_days": { "description": "The days \"failed_recently\" looks back (the level's quiet_days).", "type": "integer", "minimum": 1 },
+        "failed_recently": { "description": "Failed runs in the last quiet_days days.", "type": "integer", "minimum": 0 },
+        "freshness": {
+          "description": "Is the data fresh (#149)? null when the schedule could not be read.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "scheduled": { "type": "boolean" },
+                "no_schedule_reason": {
+                  "description": "Why there is no schedule to measure against: manual, once, continuous, assets or unsupported. Such a DAG is never stale.",
+                  "type": ["string", "null"]
+                },
+                "expected_interval_seconds": { "$ref": "#/$defs/maybe_seconds" },
+                "stale": { "description": "The last success is older than two schedule intervals.", "type": "boolean" }
+              },
+              "required": ["scheduled", "no_schedule_reason", "expected_interval_seconds", "stale"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": { "$ref": "#/$defs/reason" }
+      },
+      "required": [
+        "runs", "succeeded", "failed", "success_rate", "tasks_finished", "tasks_retried",
+        "retry_rate", "last_run", "last_failure", "last_success", "quiet_days",
+        "failed_recently", "freshness", "reason"
+      ]
+    },
+    "level": {
+      "description": "Can I rely on this DAG (#169)? Never part of the score. The first rule that matches wins: not enough runs, unreliable, reliable, at risk.",
+      "type": "object",
+      "properties": {
+        "level": { "enum": ["not_enough_runs", "unreliable", "at_risk", "reliable"] },
+        "label": { "enum": ["Not enough runs", "Unreliable", "At risk", "Reliable"] },
+        "reasons": {
+          "description": "Why: every rule that matched (for Reliable, the rules it passed).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "code": { "enum": ["not_enough_runs", "last_run_failed", "low_success_rate", "stale", "success_rate", "retry_rate", "recent_failure"] },
+              "text": { "type": "string", "minLength": 1 }
+            },
+            "required": ["code", "text"],
+            "additionalProperties": false
+          }
+        },
+        "thresholds": {
+          "description": "The [dagwick] reliability settings in effect.",
+          "type": "object",
+          "properties": {
+            "reliable_success": { "type": "number", "minimum": 0, "maximum": 100 },
+            "unreliable_success": { "type": "number", "minimum": 0, "maximum": 100 },
+            "reliable_retry_rate": { "type": "number", "minimum": 0, "maximum": 100 },
+            "quiet_days": { "type": "integer", "minimum": 1 },
+            "min_runs": { "type": "integer", "minimum": 1 }
+          },
+          "required": ["reliable_success", "unreliable_success", "reliable_retry_rate", "quiet_days", "min_runs"],
+          "additionalProperties": false
+        },
+        "reason": { "enum": [null, "not_enough_runs"] }
+      },
+      "required": ["level", "label", "reasons", "thresholds", "reason"],
+      "additionalProperties": false
+    },
+    "span": {
+      "description": "[start, end], seconds after the run's start.",
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+      "minItems": 2,
+      "maxItems": 2
+    },
+    "critical_path": {
+      "description": "The critical path of a typical run (#170). Times are seconds after the run's start.",
+      "type": "object",
+      "properties": {
+        "run_id": { "type": ["string", "null"] },
+        "start": { "type": ["string", "null"], "format": "date-time" },
+        "duration_seconds": { "$ref": "#/$defs/maybe_seconds" },
+        "version": { "type": ["string", "null"] },
+        "fallback": {
+          "description": "No run succeeded in the last 7 days, so the run comes from the whole window.",
+          "type": "boolean"
+        },
+        "runs": { "description": "Successful runs the share of runs on the path is based on.", "type": "integer", "minimum": 0 },
+        "path": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "group": { "type": ["string", "null"] },
+              "start": { "type": "number" },
+              "end": { "type": "number" },
+              "waiting": { "$ref": "#/$defs/maybe_seconds" },
+              "failed": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+              "between_tries": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+              "gaps": { "type": "array", "items": { "$ref": "#/$defs/span" } },
+              "tries": { "type": "integer", "minimum": 1 },
+              "mapped": { "type": ["integer", "null"], "minimum": 1 },
+              "map_index": { "type": "integer" },
+              "try_number": { "type": "integer" },
+              "state": { "type": ["string", "null"] },
+              "on_path": { "type": "boolean" },
+              "critical": { "type": "boolean" },
+              "on_path_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+              "slack": { "$ref": "#/$defs/maybe_seconds" },
+              "setup": { "type": "boolean" },
+              "teardown": { "type": "boolean" }
+            },
+            "required": [
+              "task_id", "group", "start", "end", "waiting", "failed", "between_tries", "gaps", "tries", "mapped",
+              "map_index", "try_number", "state", "on_path", "critical", "on_path_pct", "slack",
+              "setup", "teardown"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "takeaway": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "kind": { "enum": ["longest_on_path", "longest_off_path", "longest_sometimes_on_path"] },
+                "task_id": { "type": "string", "minLength": 1 },
+                "share_pct": { "type": "integer", "minimum": 0 },
+                "text": { "type": "string", "minLength": 1 }
+              },
+              "required": ["kind", "task_id", "share_pct", "text"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "reason": { "enum": [null, "no_successful_runs"] }
+      },
+      "required": [
+        "run_id", "start", "duration_seconds", "version", "fallback", "runs", "path", "tasks",
+        "takeaway", "reason"
+      ],
+      "additionalProperties": false
+    },
+    "seconds": { "type": "number", "minimum": 0 },
+    "maybe_seconds": { "type": ["number", "null"], "minimum": 0 },
+    "parts": {
+      "description": "Time lost split by cause. queue and scheduling are null when reason is no_queue_times.",
+      "type": "object",
+      "properties": {
+        "retries": { "$ref": "#/$defs/seconds" },
+        "queue": { "$ref": "#/$defs/maybe_seconds" },
+        "scheduling": { "$ref": "#/$defs/maybe_seconds" }
+      },
+      "required": ["retries", "queue", "scheduling"],
+      "additionalProperties": false
+    },
+    "cause": {
+      "description": "Why tasks waited: the cause behind the most waiting.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "pool" },
+            "pool": { "type": "string", "minLength": 1 },
+            "slots": { "type": ["integer", "null"], "minimum": 0 },
+            "text": { "type": "string", "minLength": 1 },
+            "share_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["kind", "pool", "slots", "text", "share_pct"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "limit" },
+            "limit": {
+              "enum": ["max_active_tasks", "max_active_tis_per_dag", "max_active_tis_per_dagrun"]
+            },
+            "value": { "type": "integer", "minimum": 1 },
+            "text": { "type": "string", "minLength": 1 },
+            "share_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["kind", "limit", "value", "text", "share_pct"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": { "const": "worker" },
+            "text": { "type": "string", "minLength": 1 },
+            "share_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["kind", "text", "share_pct"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "time_lost": {
+      "description": "Time lost to retries and waiting on the critical path (#168).",
+      "type": "object",
+      "properties": {
+        "seconds": { "$ref": "#/$defs/maybe_seconds" },
+        "estimated": { "type": "boolean" },
+        "runs": { "type": "integer", "minimum": 0 },
+        "window_runs": { "type": "integer", "minimum": 0 },
+        "share_pct": { "$ref": "#/$defs/maybe_seconds" },
+        "breakdown": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/parts" }]
+        },
+        "top_tasks": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "seconds": { "$ref": "#/$defs/seconds" },
+              "retries": { "$ref": "#/$defs/seconds" },
+              "queue": { "$ref": "#/$defs/maybe_seconds" },
+              "scheduling": { "$ref": "#/$defs/maybe_seconds" },
+              "runs": { "type": "integer", "minimum": 0 },
+              "cause": { "$ref": "#/$defs/cause" }
+            },
+            "required": ["task_id", "seconds", "retries", "queue", "scheduling", "runs", "cause"],
+            "additionalProperties": false
+          }
+        },
+        "cause": { "$ref": "#/$defs/cause" },
+        "waits_longer_than_runs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "median_wait_seconds": { "$ref": "#/$defs/seconds" },
+              "median_run_seconds": { "$ref": "#/$defs/seconds" },
+              "tries": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["task_id", "median_wait_seconds", "median_run_seconds", "tries"],
+            "additionalProperties": false
+          }
+        },
+        "rescheduled_sensors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "task_id": { "type": "string", "minLength": 1 },
+              "runs": { "type": "integer", "minimum": 1 }
+            },
+            "required": ["task_id", "runs"],
+            "additionalProperties": false
+          }
+        },
+        "left_out": {
+          "description": "Tries on the critical path whose waiting is unknown: they deferred, or have no queue time.",
+          "type": "object",
+          "properties": {
+            "deferred": { "type": "integer", "minimum": 0 },
+            "no_queue_time": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["deferred", "no_queue_time"],
+          "additionalProperties": false
+        },
+        "reason": {
+          "enum": [null, "no_runs", "no_critical_path", "no_queue_times"]
+        }
+      },
+      "required": [
+        "seconds",
+        "estimated",
+        "runs",
+        "window_runs",
+        "share_pct",
+        "breakdown",
+        "top_tasks",
+        "cause",
+        "waits_longer_than_runs",
+        "rescheduled_sensors",
+        "left_out",
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

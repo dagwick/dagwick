@@ -187,6 +187,40 @@ def expected_interval(schedule: Schedule, now: datetime) -> float | None:
     return statistics.median(gaps) if gaps else None
 
 
+def _checked_since(
+    now: datetime, start_date: datetime | None, first_run: datetime | None
+) -> datetime:
+    """The start of the time the DAG could have run in the window: after its start
+    date and its first run."""
+    since = now - timedelta(days=WINDOW_DAYS)
+    for bound in (_utc(start_date), _utc(first_run)):
+        if bound is not None and bound > since:
+            since = bound - timedelta(microseconds=1)  # include a run exactly at the bound
+    return since
+
+
+def is_stale(
+    interval: float,
+    *,
+    now: datetime,
+    last_success: datetime | None,
+    first_run: datetime | None,
+    start_date: datetime | None,
+    end_date: datetime | None,
+) -> bool:
+    """Whether the data is stale: the last success is more than STALE_INTERVALS of the
+    expected ``interval`` (seconds) old. A DAG that never succeeded is stale once it
+    has had that long to do so; a schedule that ended is never stale. The Run
+    reliability level and the fleet page use this too (#169, #176)."""
+    stale_after = STALE_INTERVALS * interval
+    last_success = _utc(last_success)
+    if end_date is not None and _utc(end_date) < now - timedelta(seconds=stale_after):
+        return False  # the schedule ended; no new data is expected
+    if last_success is not None:
+        return (now - last_success).total_seconds() > stale_after
+    return (now - _checked_since(now, start_date, first_run)).total_seconds() > stale_after
+
+
 def assess(
     schedule: Schedule | str,
     *,
@@ -226,22 +260,20 @@ def assess(
     result["stale_after_seconds"] = round(stale_after, 1)
 
     # Only count time the DAG could have run: after its start and its first run.
-    since = now - timedelta(days=WINDOW_DAYS)
-    for bound in (_utc(start_date), _utc(first_run)):
-        if bound is not None and bound > since:
-            since = bound - timedelta(microseconds=1)  # include a run exactly at the bound
+    since = _checked_since(now, start_date, first_run)
     # A run gets one interval to finish before it counts as missed.
     until = now - timedelta(seconds=interval)
     if end_date is not None:
         until = min(until, _utc(end_date))
 
-    if last_success is not None:
-        result["stale"] = (now - last_success).total_seconds() > stale_after
-    else:
-        # Never succeeded: stale only once it has had two intervals to do so.
-        result["stale"] = (now - since).total_seconds() > stale_after
-    if end_date is not None and _utc(end_date) < now - timedelta(seconds=stale_after):
-        result["stale"] = False  # the schedule ended; no new data is expected
+    result["stale"] = is_stale(
+        interval,
+        now=now,
+        last_success=last_success,
+        first_run=first_run,
+        start_date=start_date,
+        end_date=end_date,
+    )
 
     anchor = _utc(start_date) if schedule.delta_seconds and not schedule.calendar else None
     times, complete = fire_times(schedule, since, until, anchor)

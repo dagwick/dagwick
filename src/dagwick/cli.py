@@ -6,6 +6,7 @@ import difflib
 import importlib.util
 import json
 import os
+import re
 import sys
 from collections import Counter
 from collections.abc import Sequence
@@ -30,6 +31,32 @@ USAGE_ERROR = 2  # same code argparse uses for a bad command line
 
 DISPUTE_URL = "https://github.com/dagwick/dagwick/issues/new?template=dispute.yml"
 DISPUTE_HINT = f"Disagree with a check or hit a false positive? Tell us: {DISPUTE_URL}"
+
+NEEDS_AIRFLOW = (
+    "Dagwick needs Airflow 3.1+ to load DAGs. "
+    "Run 'dagwick check --static' to check the source only."
+)
+MIN_AIRFLOW = (3, 1)
+
+
+def airflow_version() -> tuple[int, int] | None:
+    """The installed Airflow's (major, minor); None when Airflow can't be imported.
+
+    An unreadable version string counts as new enough: loading the DAGs then says
+    what is wrong.
+    """
+    try:
+        import airflow
+    except ImportError:
+        return None
+    m = re.match(r"(\d+)\.(\d+)", str(getattr(airflow, "__version__", "")))
+    return (int(m[1]), int(m[2])) if m else MIN_AIRFLOW
+
+
+def can_load_dags() -> bool:
+    """Whether full mode can run: Airflow 3.1+ is installed."""
+    version = airflow_version()
+    return version is not None and version >= MIN_AIRFLOW
 
 
 def _dagbag(path: Path) -> Any:
@@ -99,6 +126,23 @@ def load(paths: Sequence[Path]) -> tuple[list[tuple[Any, dict[str, Any]]], dict[
     return scored, errors
 
 
+def with_mode(reports: list[dict[str, Any]], mode: str) -> list[dict[str, Any]]:
+    """The reports with how they were made: ``mode`` and how many checks ran.
+
+    ``mode`` is ``full`` (loaded by Airflow) or ``static`` (``--static``). A check ran
+    when it isn't SKIP: the grade is over those, ``checks_total`` counts them all.
+    """
+    return [
+        {
+            **r,
+            "mode": mode,
+            "checks_run": sum(c["status"] != "skip" for c in r["checks"]),
+            "checks_total": len(r["checks"]),
+        }
+        for r in reports
+    ]
+
+
 def below(grade: str, minimum: str | None) -> bool:
     return minimum is not None and GRADES.index(grade) > GRADES.index(minimum)
 
@@ -112,19 +156,27 @@ def render(
     shown: list[dict[str, Any]] | None = None,
     new: int | None = None,
     known: int = 0,
+    no_dags: Sequence[str] = (),
+    static: bool = False,
 ) -> None:
     """Print each DAG's grade and problems, then a summary of all ``reports``.
 
     With ``--baseline``, ``shown`` holds the reports cut down to their new problems
     (see :func:`only_new`), ``new`` counts them and ``known`` counts the problems
-    already in the baseline.
+    already in the baseline. ``no_dags`` lists the files in which ``--static`` found
+    no DAG (a factory that builds its dag_ids when the file is parsed). With
+    ``static``, each grade says how many checks ran and the summary says static mode.
     """
     for file, error in sorted(errors.items()):
         last = error.strip().splitlines()[-1] if error.strip() else "import error"
         print(f"ERROR  {file}\n       {last}", file=out)
+    for file in sorted(no_dags):
+        print(f"-      {file}\n       {NO_DAG_FOUND}", file=out)
     for r in sorted(reports if shown is None else shown, key=lambda r: (r["score"], r["dag_id"])):
         flag = "  <- below " + minimum if below(r["grade"], minimum) else ""
-        print(f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){flag}", file=out)
+        ran = f"  static, {r['checks_run']} of {r['checks_total']} checks" if static else ""
+        line = f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){ran}{flag}"
+        print(line, file=out)
         for c in r["checks"]:
             if c["status"] in ICON:
                 hint = fixable_hint(c["id"])
@@ -146,7 +198,79 @@ def render(
         summary += f", {expired} expired ack{'s' if expired != 1 else ''}"
     if errors:
         summary += f", {len(errors)} file{'s' if len(errors) != 1 else ''} failed to load"
+    if no_dags:
+        summary += f", no DAG found statically in {_plural(len(no_dags), 'file')}"
+    if static:
+        summary += " (static mode)"
     print(summary, file=out)
+
+
+def render_acks(
+    found: list[output.AckEntry],
+    reports: list[dict[str, Any]],
+    errors: dict[str, str],
+    minimum: str | None,
+    out: TextIO,
+    *,
+    static: bool = False,
+) -> None:
+    """``--only-acks``: each DAG's acknowledged checks and expired acks, then a summary.
+
+    A DAG without one is left out, unless it is below ``minimum``, so the output still
+    says why the command failed. With ``static``, the summary says static mode.
+    """
+    for file, error in sorted(errors.items()):
+        last = error.strip().splitlines()[-1] if error.strip() else "import error"
+        print(f"ERROR  {file}\n       {last}", file=out)
+    by_dag: dict[str, list[output.AckEntry]] = {}
+    for a in found:
+        by_dag.setdefault(a.dag_id, []).append(a)
+    for r in sorted(reports, key=lambda r: (r["score"], r["dag_id"])):
+        acks = by_dag.get(r["dag_id"], [])
+        if not acks and not below(r["grade"], minimum):
+            continue
+        flag = "  <- below " + minimum if below(r["grade"], minimum) else ""
+        print(f"{r['grade']}  {r['score']:5.1f}  {r['dag_id']}  ({r['file']}){flag}", file=out)
+        for a in acks:
+            icon = ICON.get(a.check["status"], "!") if a.expired else "~"
+            where = f" (line {a.line})" if a.line else ""
+            print(f"       {icon} {a.check['title']}: {a.summary}{where}", file=out)
+    acked = sum(not a.expired for a in found)
+    expired = len(found) - acked
+    summary = f"{_plural(len(reports), 'DAG')} checked, {_plural(acked, 'acknowledged check')}"
+    summary += f", {_plural(expired, 'expired ack')}"
+    if minimum:
+        summary += f", {sum(below(r['grade'], minimum) for r in reports)} below grade {minimum}"
+    if errors:
+        summary += f", {len(errors)} file{'s' if len(errors) != 1 else ''} failed to load"
+    if static:
+        summary += " (static mode)"
+    print(summary, file=out)
+
+
+def ack_json(found: list[output.AckEntry], reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``--only-acks --format json``: the DAGs with an ack, each with only those checks.
+
+    The score and counts are the DAG's own; each check has ``ack_line``, the line of
+    its ``# dagwick: ack`` comment (null when it can't be found).
+    """
+    lines = {(a.dag_id, a.check["id"]): a.line for a in found}
+    dags = []
+    for r in reports:
+        checks = [
+            {**c, "ack_line": lines[r["dag_id"], c["id"]]}
+            for c in r["checks"]
+            if (r["dag_id"], c["id"]) in lines
+        ]
+        if checks:
+            dags.append({**r, "checks": checks})
+    return dags
+
+
+NO_DAG_FOUND = (
+    "no DAG found statically: its dag_ids aren't written in the file "
+    "(a DAG factory?), so --static can't check it"
+)
 
 
 def fixable_hint(check_id: str) -> str:
@@ -284,10 +408,13 @@ def write_machine_output(
     root: Path,
     out: TextIO,
     found: list[output.Problem] | None = None,
+    *,
+    static: bool = False,
 ) -> None:
     """Write ``github`` annotations or a ``sarif`` log; paths are relative to ``root``.
 
-    ``found`` is the problems to write (all of them when None).
+    ``found`` is the problems to write (all of them when None). ``static`` marks the
+    output as coming from ``--static``.
     """
     from dagwick import output
     from dagwick.core import registered_checks
@@ -295,10 +422,10 @@ def write_machine_output(
     if found is None:
         found = problems(reports)
     if fmt == "github":
-        out.write(output.github(found, errors, root))
+        out.write(output.github(found, errors, root, static=static))
         return
     specs = {s.id: s for s in registered_checks()}
-    json.dump(output.sarif(reports, found, errors, root, specs), out, indent=2)
+    json.dump(output.sarif(reports, found, errors, root, specs, static=static), out, indent=2)
     out.write("\n")
 
 
@@ -436,10 +563,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="score the DAGs in files or folders",
         description=(
             "Score the DAGs in the given files or folders with the same checks as the "
-            "Airflow UI. The DAG files are imported, so their top-level code runs."
+            "Airflow UI. The DAG files are imported, so their top-level code runs; "
+            "this needs Airflow 3.1+. With --static, the files are only read, never "
+            "imported, and Airflow isn't needed."
         ),
     )
     check.add_argument("paths", nargs="+", type=Path, help="DAG files or folders")
+    check.add_argument(
+        "--static",
+        action="store_true",
+        help=(
+            "read the DAG files without importing them or Airflow (works on Airflow 2 "
+            "and without Airflow); checks the source can't answer are skipped"
+        ),
+    )
+    check.add_argument(
+        "--config",
+        type=Path,
+        metavar="FILE",
+        help=(
+            "with --static: the airflow.cfg to read [dagwick] settings from "
+            "(default: $AIRFLOW_HOME/airflow.cfg if it exists)"
+        ),
+    )
     check.add_argument(
         "--min-grade",
         choices=GRADES,
@@ -472,6 +618,15 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "record the problems found in this file, for --baseline; what it holds about "
             "DAGs this run did not check is kept"
+        ),
+    )
+    baselines.add_argument(
+        "--only-acks",
+        action="store_true",
+        help=(
+            "list only the acknowledged checks and the expired acks, with their reasons, "
+            "end dates and comment lines, to review them; the score and exit status do "
+            "not change"
         ),
     )
     explain = sub.add_parser(
@@ -516,6 +671,12 @@ def main(
     if missing:
         parser.error(f"no such file or folder: {', '.join(missing)}")
 
+    if args.command == "check" and args.config is not None:
+        if not args.static:
+            parser.error("--config only works with --static (Airflow reads its own config)")
+        if not args.config.is_file():
+            parser.error(f"no such config file: {args.config}")
+
     if args.command == "check" and args.json:
         if args.format not in (None, "json"):
             parser.error(f"--json and --format {args.format} can't be used together")
@@ -535,13 +696,19 @@ def _report(
     compared: Comparison | None,
     out: TextIO,
     err: TextIO,
+    no_dags: Sequence[str] = (),
 ) -> None:
     """Print the report in ``args.format``; with ``--baseline``, only the new problems."""
     from dagwick.output import github_notice
 
+    if args.only_acks:
+        _report_acks(args, reports, errors, out)
+        return
     fixed = fixed_lines(compared.fixed, args.baseline) if compared else []
     if args.format == "json":  # the full report, plus which problems are new
         data: dict[str, Any] = {"dags": reports, "import_errors": errors}
+        if args.static:
+            data["no_dag_found"] = sorted(no_dags)
         if compared is not None:
             data["baseline"] = baseline_json(compared, args.baseline)
         json.dump(data, out, indent=2, default=str)
@@ -550,7 +717,9 @@ def _report(
         if compared is not None:
             is_new = set(compared.new)
             found = [p for p in found if p.diagnostic in is_new]
-        write_machine_output(args.format, reports, errors, Path.cwd(), out, found)
+        write_machine_output(
+            args.format, reports, errors, Path.cwd(), out, found, static=args.static
+        )
         if fixed and args.format == "github":
             out.write(github_notice("Dagwick baseline", "\n".join(fixed)))
         elif fixed:
@@ -558,15 +727,70 @@ def _report(
     elif compared is not None:
         shown = only_new(reports, compared.new, args.min_grade)
         new, known = len(compared.new), compared.known
-        render(reports, errors, args.min_grade, out, shown=shown, new=new, known=known)
+        render(
+            reports,
+            errors,
+            args.min_grade,
+            out,
+            shown=shown,
+            new=new,
+            known=known,
+            no_dags=no_dags,
+            static=args.static,
+        )
         for line in fixed:
             print(line, file=out)
         if flagged(shown):
             print(DISPUTE_HINT, file=err)
     else:
-        render(reports, errors, args.min_grade, out)
+        render(reports, errors, args.min_grade, out, no_dags=no_dags, static=args.static)
         if flagged(reports):
             print(DISPUTE_HINT, file=err)
+
+
+def _report_acks(
+    args: argparse.Namespace, reports: list[dict[str, Any]], errors: dict[str, str], out: TextIO
+) -> None:
+    """``--only-acks``: the acknowledged checks and expired acks, in ``args.format``."""
+    from dagwick import output
+    from dagwick.core import registered_checks
+
+    found = output.ack_entries(reports)
+    if args.format == "json":
+        data = {"dags": ack_json(found, reports), "import_errors": errors}
+        json.dump(data, out, indent=2, default=str)
+        out.write("\n")
+    elif args.format == "github":
+        out.write(output.github_acks(found, errors, Path.cwd(), static=args.static))
+    elif args.format == "sarif":
+        specs = {s.id: s for s in registered_checks()}
+        log = output.sarif(reports, [], errors, Path.cwd(), specs, acks=found, static=args.static)
+        json.dump(log, out, indent=2)
+        out.write("\n")
+    else:
+        render_acks(found, reports, errors, args.min_grade, out, static=args.static)
+
+
+def _load_static(
+    args: argparse.Namespace, err: TextIO
+) -> tuple[list[dict[str, Any]], dict[str, str], list[str]] | None:
+    """``--static``: score the DAGs from their source, never importing Airflow.
+
+    Returns the reports, the files that can't be read and the files with no DAG
+    found, or None (after saying why) when the config file can't be read.
+    """
+    import configparser
+
+    from dagwick import settings, static
+
+    config = args.config if args.config is not None else settings.default_config_path()
+    try:
+        scoring = settings.scoring_from_file(config)
+    except (OSError, UnicodeDecodeError, configparser.Error) as exc:
+        print(f"dagwick: can't read the [dagwick] settings in {config}: {exc}", file=err)
+        return None
+    reports, loaded = static.score(args.paths, scoring)
+    return reports, loaded.errors, loaded.no_dags
 
 
 def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
@@ -574,27 +798,47 @@ def _check(args: argparse.Namespace, out: TextIO, err: TextIO) -> int:
 
     # Read the baselines before the (slow) DAG files, so a mistake shows at once.
     writing = args.write_baseline is not None
+    mode = baseline.STATIC if args.static else baseline.FULL
     try:
         known = baseline.read(args.baseline) if args.baseline is not None else None
         previous = _previous_baseline(args.write_baseline) if writing else None
     except baseline.BaselineError as exc:
         print(f"dagwick: {exc}", file=err)
         return USAGE_ERROR
+    # A static run skips what a full one checks: comparing the two would call every
+    # skipped problem fixed (or new), and merging them would mix the two.
+    for path, read in ((args.baseline, known), (args.write_baseline, previous)):
+        why = baseline.mismatch(read, mode, str(path)) if read is not None else None
+        if why is not None:
+            print(f"dagwick: {why}", file=err)
+            return USAGE_ERROR
 
-    os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
-    with contextlib.redirect_stdout(sys.stderr):
-        scored, errors = load(args.paths)
-    reports = [report for _, report in scored]
-    needed = known is not None or writing or args.format in ("github", "sarif")
+    no_dags: list[str] = []
+    if args.static:
+        loaded = _load_static(args, err)
+        if loaded is None:
+            return USAGE_ERROR
+        reports, errors, no_dags = loaded
+    elif not can_load_dags():
+        print(NEEDS_AIRFLOW, file=err)
+        return USAGE_ERROR
+    else:
+        os.environ.setdefault("AIRFLOW__CORE__LOAD_EXAMPLES", "False")
+        with contextlib.redirect_stdout(sys.stderr):
+            scored, errors = load(args.paths)
+        reports = [report for _, report in scored]
+    reports = with_mode(reports, mode)
+    machine = args.format in ("github", "sarif") and not args.only_acks
+    needed = known is not None or writing or machine
     found = problems(reports) if needed else []
     scope = baseline.Scope.of(reports, args.paths, errors)
     compared = None
     if known is not None:
         compared = baseline.compare([p.diagnostic for p in found], known, scope)
-    _report(args, reports, errors, found, compared, out, err)
+    _report(args, reports, errors, found, compared, out, err, no_dags)
 
     if writing:
-        found_now = baseline.Baseline.of(p.diagnostic for p in found)
+        found_now = baseline.Baseline.of((p.diagnostic for p in found), mode)
         written = baseline.update(previous, found_now, scope)
         try:
             baseline.write(args.write_baseline, written)

@@ -244,7 +244,8 @@ def test_an_expired_ack_counts_again_and_says_so(dim):
     report = score_dag(dim, Context(source=source, today=date(2027, 3, 2)))
     c = by_id(report)["retries"]
     assert c["status"] == by_id(before)["retries"]["status"] == "fail"
-    assert c["ack_expired"] == "2027-03-01" and c["ack_reason"] == "" and c["ack_until"] == ""
+    assert c["ack_expired"] == "2027-03-01" and c["ack_until"] == ""
+    assert c["ack_reason"] == "not idempotent"  # kept, so the expired ack can be reviewed
     assert c["ack_note"].startswith("Ack expired on 2027-03-01")
     assert c["fix"] and c["points"] == by_id(before)["retries"]["points"]
     assert report["score"] == before["score"] and report["counts"]["ack"] == 0

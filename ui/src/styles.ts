@@ -41,6 +41,8 @@ export const STYLES = `
   --dagwick-smoke-lo: #9ba0b3;
   --dagwick-smoke-ink: #394056;
   --dagwick-shadow: rgba(60, 40, 20, 0.12);
+  /* Bars off the critical path: 3:1 on bg and surface, like any graphic (WCAG 1.4.11). */
+  --dagwick-neutral: #848993;
   color: var(--dagwick-text);
   font: inherit;
   padding: 8px 4px 24px;
@@ -65,6 +67,7 @@ html.dark .dagwick {
   --dagwick-accent: #fbbf24;
   --dagwick-accent-text: #fbbf24;
   --dagwick-shadow: rgba(0, 0, 0, 0.35);
+  --dagwick-neutral: #6f7582;
   --dagwick-spark: #fde68a;
   --dagwick-moon: #fde68a;
   --dagwick-wax-edge: transparent;
@@ -119,50 +122,148 @@ html.dark .dagwick {
 .dagwick-btn:disabled { opacity: .6; cursor: progress; }
 .dagwick-btn:focus-visible, .dagwick-tab:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
 
-.dagwick-health { margin: 16px 0; }
-.dagwick-health-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.dagwick-health-head .dagwick-muted { font-size: 12px; }
-.dagwick-health .dagwick-cats { margin: 8px 0 0; }
-.dagwick-health-empty { margin: 6px 0 0; font-size: 13px; }
-.dagwick-health-fresh { margin: 6px 0 0; font-size: 13px; }
-.dagwick-health-fresh--pass { color: var(--dagwick-pass); }
-.dagwick-health-fresh--warn { color: var(--dagwick-warn); }
-.dagwick-health-fresh--fail { color: var(--dagwick-fail); font-weight: 600; }
-.dagwick-health-fresh--note { color: var(--dagwick-muted); }
-.dagwick-htile-value { font-size: 20px; font-weight: 800; line-height: 1.2; font-variant-numeric: tabular-nums; }
-.dagwick-htile-sub { font-size: 12px; margin-top: 2px; }
-.dagwick-htile--pass .dagwick-htile-value { color: var(--dagwick-pass); }
-.dagwick-htile--warn .dagwick-htile-value { color: var(--dagwick-warn); }
-.dagwick-htile--fail .dagwick-htile-value { color: var(--dagwick-fail); }
-.dagwick-failing { margin: 12px 0 0; font-size: 13px; }
-.dagwick-failing-streak { margin: 0 0 6px; color: var(--dagwick-fail); font-weight: 600; }
-.dagwick-failing-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.dagwick-failing-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.dagwick-failing-list code { font-weight: 600; overflow-wrap: anywhere; }
-.dagwick-failing-list a { text-decoration: underline; text-underline-offset: 2px; }
-.dagwick-flaky-title { margin: 0 0 6px; color: var(--dagwick-warn); font-weight: 600; }
-.dagwick-flaky-runs { margin: 6px 0 0; }
 .dagwick-health-low { color: var(--dagwick-fail); }
-.dagwick-verdict { margin: 8px 0 0; padding: 8px 12px; border-radius: 10px; font-size: 14px; line-height: 1.45; color: var(--dagwick-text); background: var(--dagwick-surface); border-left: 4px solid var(--dagwick-border); }
-.dagwick-verdict strong { font-weight: 700; }
-.dagwick-verdict code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--dagwick-bg); border: 1px solid var(--dagwick-border); }
-.dagwick-verdict--pass { background: var(--dagwick-pass-bg); border-left-color: var(--dagwick-pass); }
-.dagwick-verdict--pass strong { color: var(--dagwick-pass); }
-.dagwick-verdict--warn { background: var(--dagwick-warn-bg); border-left-color: var(--dagwick-warn); }
-.dagwick-verdict--warn strong { color: var(--dagwick-warn); }
-.dagwick-verdict--fail { background: var(--dagwick-fail-bg); border-left-color: var(--dagwick-fail); }
-.dagwick-verdict--fail strong { color: var(--dagwick-fail); }
-.dagwick-strip-wrap { margin: 10px 0 0; }
-/* One square per run, oldest first. Failed runs are also taller, so the state is not colour alone. */
-.dagwick-strip { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 3px; list-style: none; margin: 0; padding: 0; }
-.dagwick-strip li { display: flex; }
-.dagwick-run { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--dagwick-border); }
-.dagwick-run--success { background: var(--dagwick-pass); }
-.dagwick-run--failed { height: 16px; background: var(--dagwick-fail); }
-.dagwick-run--flaky { background: repeating-linear-gradient(45deg, var(--dagwick-fail) 0 2px, var(--dagwick-warn) 2px 4px); }
-.dagwick-run:hover { opacity: .75; }
-.dagwick-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
-.dagwick-strip-ends { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; margin-top: 4px; }
+/* Run reliability: critical path (#170). Rows are links (keyboard, click to the task
+   instance); bars are SVG in % units, so dots stay round at any width. Critical bars use
+   the text colour (dark in light mode, light in dark mode), the rest a neutral grey. */
+.dagwick-cp { margin: 16px 0; position: relative; }
+.dagwick-cp-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dagwick-cp-head .dagwick-muted { font-size: 12px; }
+.dagwick-cp-takeaway { margin: 6px 0 10px; font-size: 13px; line-height: 1.45; }
+.dagwick-cp-takeaway code { font-size: 12.5px; padding: 1px 5px; border-radius: 5px; background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-cp-defs { position: absolute; }
+.dagwick-cp-chart { display: grid; gap: 1px; }
+.dagwick-cp-row { position: relative; display: grid; grid-template-columns: minmax(96px, 32%) 1fr; align-items: center; gap: 10px; padding: 2px 6px; border-radius: 6px; color: inherit; text-decoration: none; font-size: 12px; cursor: pointer; list-style: none; }
+.dagwick-cp-row::-webkit-details-marker { display: none; }
+.dagwick-cp-row:hover, .dagwick-cp-row:focus-visible { background: var(--dagwick-surface); }
+.dagwick-cp-row:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-cp-name { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--dagwick-muted); }
+.dagwick-cp-row--critical .dagwick-cp-name { color: var(--dagwick-text); font-weight: 600; }
+.dagwick-cp-id { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dagwick-cp-tag { flex: none; font-size: 10px; font-weight: 500; line-height: 1.4; padding: 0 5px; border-radius: 4px; border: 1px solid var(--dagwick-border); color: var(--dagwick-muted); }
+.dagwick-cp-caret { flex: none; display: inline-block; font-size: 10px; transition: transform .15s; }
+.dagwick-cp-fold[open] > summary .dagwick-cp-caret { transform: rotate(90deg); }
+.dagwick-cp-folded { display: grid; gap: 1px; margin: 1px 0 4px 14px; padding-left: 6px; border-left: 2px solid var(--dagwick-border); }
+.dagwick-cp-track { display: block; overflow: visible; }
+.dagwick-cp-bar, .dagwick-cp-gap { fill: var(--dagwick-neutral); }
+.dagwick-cp-bar--critical { fill: var(--dagwick-text); }
+.dagwick-cp-gap { opacity: .4; }
+.dagwick-cp-fail { fill: var(--dagwick-fail); }
+.dagwick-cp-retry { fill: var(--dagwick-warn); stroke: var(--dagwick-bg); stroke-width: 1.5; }
+.dagwick-hatch-bg { fill: var(--dagwick-warn-bg); }
+.dagwick-hatch-line { stroke: var(--dagwick-warn); stroke-width: 2; }
+.dagwick-cp-tip { display: none; position: absolute; z-index: 3; top: calc(100% + 2px); left: 32%; width: max-content; max-width: min(340px, 68%); padding: 6px 9px; border-radius: 8px; border: 1px solid var(--dagwick-border); background: var(--dagwick-bg); box-shadow: 0 6px 18px var(--dagwick-shadow); font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--dagwick-text); white-space: normal; pointer-events: none; }
+.dagwick-cp-tip > * { display: block; }
+.dagwick-cp-tip code { font-weight: 600; overflow-wrap: anywhere; margin-bottom: 2px; }
+.dagwick-cp-row:hover > .dagwick-cp-tip, .dagwick-cp-row:focus-visible > .dagwick-cp-tip { display: block; }
+.dagwick-cp-axis { display: grid; grid-template-columns: minmax(96px, 32%) 1fr; gap: 10px; padding: 2px 6px 0; font-size: 11px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }
+.dagwick-cp-ticks { display: flex; justify-content: space-between; border-top: 1px solid var(--dagwick-border); padding-top: 2px; }
+.dagwick-cp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; font-size: 11px; color: var(--dagwick-muted); }
+.dagwick-cp-legend li { display: flex; align-items: center; gap: 5px; }
+.dagwick-swatch { flex: none; }
+.dagwick-ro-empty { margin: 6px 0 0; font-size: 13px; color: var(--dagwick-pass); }
+.dagwick-ro-table { width: 100%; margin-top: 8px; border-collapse: collapse; font-size: 12px; }
+.dagwick-ro-table th { padding: 4px 8px; text-align: left; font-size: 11px; font-weight: 500; color: var(--dagwick-muted); border-bottom: 1px solid var(--dagwick-border); }
+.dagwick-ro-table td { padding: 5px 8px; vertical-align: middle; border-bottom: 1px solid var(--dagwick-border); }
+.dagwick-ro-task a { color: inherit; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; text-decoration: none; }
+.dagwick-ro-task a:hover, .dagwick-ro-task a:focus-visible { text-decoration: underline; color: var(--dagwick-accent-text); }
+.dagwick-ro-marks { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.dagwick-ro-more-marks { font-size: 11px; color: var(--dagwick-muted); font-variant-numeric: tabular-nums; }
+.dagwick-mark { flex: none; display: block; }
+.dagwick-mark--retry { fill: var(--dagwick-warn); }
+.dagwick-mark--fail { fill: var(--dagwick-fail); }
+.dagwick-ro-tag { display: inline-block; font-size: 11px; font-weight: 600; line-height: 1.5; padding: 0 7px; border-radius: 999px; }
+.dagwick-ro-tag--failing { color: var(--dagwick-fail); background: var(--dagwick-fail-bg); }
+.dagwick-ro-tag--flaky { color: var(--dagwick-warn); background: var(--dagwick-warn-bg); }
+.dagwick-ro-tag--occasional { color: var(--dagwick-muted); background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-ro-outcome--recovered { color: var(--dagwick-pass); }
+.dagwick-ro-outcome--exhausted { color: var(--dagwick-fail); }
+.dagwick-ro-overhead { color: var(--dagwick-muted); white-space: nowrap; }
+.dagwick-ro-overhead strong { color: var(--dagwick-text); font-variant-numeric: tabular-nums; }
+.dagwick-ro-more { margin-top: 6px; padding: 2px 8px; font: inherit; font-size: 12px; color: var(--dagwick-accent-text); background: none; border: 1px solid var(--dagwick-border); border-radius: 6px; cursor: pointer; }
+.dagwick-ro-more:hover, .dagwick-ro-more:focus-visible { background: var(--dagwick-surface); }
+.dagwick-ro-more:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-ro-footer { margin: 8px 0 0; font-size: 12px; color: var(--dagwick-muted); }
+@media (prefers-reduced-motion: reduce) { .dagwick-cp-caret { transition: none; } }
+/* Run reliability panel (#173): the summary strip, then critical path (about 55 %)
+   beside duration drift (about 45 %), then retry outcomes across the width. A section
+   without data is left out and the others close up; below 900 px the columns stack. */
+.dagwick-rv { margin: 16px 0; display: grid; gap: 12px; }
+.dagwick-rv-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dagwick-rv-name { margin: 0; font-size: 14px; font-weight: 700; }
+.dagwick-rv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; }
+.dagwick-rv-title { margin: 0; font-size: 13px; font-weight: 600; }
+.dagwick-rv-sub { font-size: 12px; color: var(--dagwick-muted); }
+.dagwick-rv-line { margin: 0; font-size: 13px; color: var(--dagwick-muted); }
+.dagwick-rv-paused { margin: 0; padding: 6px 12px; border-radius: 10px; font-size: 13px; color: var(--dagwick-muted); background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); }
+.dagwick-rv-cols { display: grid; grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); gap: 12px; }
+.dagwick-rv-cols > :only-child { grid-column: 1 / -1; }
+/* Duration drift (#171): a diverging bar chart. Slower to the right (neutral), faster
+   to the left (green), waiting hatched amber; the signed value says it without colour. */
+.dagwick-drift-change { margin: 4px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: 13px; }
+.dagwick-drift-change strong { font-size: 15px; }
+.dagwick-drift-pct { font-weight: 600; }
+.dagwick-drift-pct--faster { color: var(--dagwick-pass); }
+.dagwick-drift-since { font-size: 12px; color: var(--dagwick-muted); }
+.dagwick-drift-chart { display: grid; gap: 4px; margin-top: 4px; }
+.dagwick-drift-row { display: grid; grid-template-columns: fit-content(55%) minmax(56px, 1fr) 4.5em; align-items: center; gap: 8px; font-size: 12.5px; border-radius: 6px; }
+.dagwick-drift-row--selected { background: var(--dagwick-surface); }
+.dagwick-drift-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dagwick-drift-name code { font-size: 12px; }
+.dagwick-drift-pick { min-width: 0; padding: 1px 4px; margin: 0 -4px; font: inherit; color: inherit; text-align: left; background: none; border: 0; border-radius: 4px; cursor: pointer; }
+.dagwick-drift-pick:hover, .dagwick-drift-pick:focus-visible { background: var(--dagwick-surface); }
+.dagwick-drift-pick:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-drift-row .dagwick-rl-has-tip { display: block; }
+.dagwick-drift-track { display: block; width: 100%; height: 12px; }
+.dagwick-drift-zero { stroke: var(--dagwick-border); stroke-width: 0.6; vector-effect: non-scaling-stroke; }
+.dagwick-drift-bar--slower { fill: var(--dagwick-text); }
+.dagwick-drift-bar--faster { fill: var(--dagwick-pass); }
+.dagwick-drift-bar--rest { fill: var(--dagwick-neutral); }
+.dagwick-drift-value { text-align: right; white-space: nowrap; }
+.dagwick-drift-value--faster { color: var(--dagwick-pass); }
+.dagwick-drift-foot { margin: 6px 0 0; font-size: 12px; color: var(--dagwick-muted); }
+.dagwick-drift-stable { margin: 6px 0 0; font-size: 13px; color: var(--dagwick-pass); }
+.dagwick-cp-row--highlight { outline: 2px solid var(--dagwick-accent); outline-offset: -1px; border-radius: 4px; }
+.dagwick-rv-card { min-width: 0; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
+.dagwick-rv .dagwick-rl, .dagwick-rv-card > section { margin: 0; }
+.dagwick-num { font-variant-numeric: tabular-nums; }
+.dagwick-rv-skel { border-radius: 12px; background: var(--dagwick-surface); border: 1px solid var(--dagwick-border); animation: dagwick-rv-pulse 1.6s ease-in-out infinite; }
+.dagwick-rv-skel--strip { height: 76px; }
+.dagwick-rv-skel--chart { height: 240px; }
+.dagwick-rv-skel--table { height: 150px; }
+@keyframes dagwick-rv-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .dagwick-rv-skel { animation: none; } }
+@container dagwick (max-width: 900px) { .dagwick-rv-cols { grid-template-columns: minmax(0, 1fr); } }
+/* Run reliability: summary strip (#169). Cells wrap to a second row at narrow widths; the
+   meter's lit step and the level text share one status colour, the others are dimmed. */
+.dagwick-rl { margin: 16px 0; }
+.dagwick-rl-strip { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
+.dagwick-rl-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dagwick-rl-level { flex: 1 0 150px; }
+.dagwick-rl-last { margin-left: auto; padding-left: 24px; border-left: 1px solid var(--dagwick-border); }
+.dagwick-rl-label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--dagwick-muted); }
+.dagwick-rl-value { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dagwick-rl-extra { font-size: 12px; font-weight: 400; }
+.dagwick-rl-level-text { display: block; font-size: 22px; font-weight: 700; line-height: 1.2; }
+.dagwick-rl--pass { color: var(--dagwick-pass); }
+.dagwick-rl--warn { color: var(--dagwick-warn); }
+.dagwick-rl--fail { color: var(--dagwick-fail); }
+.dagwick-rl--muted { color: var(--dagwick-muted); }
+.dagwick-rl-meter { display: flex; gap: 3px; margin-top: 5px; width: 132px; max-width: 100%; }
+.dagwick-rl-step { flex: 1; height: 6px; border-radius: 99px; background: var(--dagwick-border); }
+.dagwick-rl-step--on.dagwick-rl-step--pass { background: var(--dagwick-pass); }
+.dagwick-rl-step--on.dagwick-rl-step--warn { background: var(--dagwick-warn); }
+.dagwick-rl-step--on.dagwick-rl-step--fail { background: var(--dagwick-fail); }
+.dagwick-rl-has-tip { position: relative; display: inline-block; border-radius: 6px; cursor: help; }
+.dagwick-rl-has-tip:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
+.dagwick-rl-tip { display: none; position: absolute; z-index: 3; top: calc(100% + 4px); left: 0; width: max-content; max-width: min(300px, 80vw); padding: 6px 9px; border-radius: 8px; border: 1px solid var(--dagwick-border); background: var(--dagwick-bg); box-shadow: 0 6px 18px var(--dagwick-shadow); font-size: 12px; font-weight: 400; line-height: 1.45; color: var(--dagwick-text); white-space: normal; text-transform: none; letter-spacing: normal; }
+.dagwick-rl-tip > * { display: block; }
+.dagwick-rl-has-tip:hover > .dagwick-rl-tip, .dagwick-rl-has-tip:focus-within > .dagwick-rl-tip { display: block; }
+.dagwick-rl-run { display: inline-flex; align-items: baseline; gap: 5px; color: inherit; text-decoration: none; }
+.dagwick-rl-run:hover { text-decoration: underline; }
+.dagwick-rl-run:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; border-radius: 4px; }
+.dagwick-rl-state { font-weight: 700; }
+@container dagwick (max-width: 640px) { .dagwick-rl-last { margin-left: 0; padding-left: 0; border-left: 0; } }
 /* Equal columns: every card has the same width at any size; a short last row keeps that width. */
 .dagwick-cats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
 .dagwick-cat { min-width: 0; padding: 12px 14px; border: 1px solid var(--dagwick-border); border-radius: 12px; background: var(--dagwick-bg); }
@@ -308,6 +409,11 @@ html.dark .dagwick {
 .dagwick-stat-label { font-size: 12px; color: var(--dagwick-muted); }
 .dagwick-stat--fail .dagwick-stat-value { color: var(--dagwick-fail); }
 .dagwick-stat--pass .dagwick-stat-value { color: var(--dagwick-pass); }
+/* The ack stats are buttons: a click filters the list to those DAGs (#206). */
+.dagwick-stat--filter { font: inherit; color: inherit; text-align: left; cursor: pointer; transition: border-color .15s; }
+.dagwick-stat--filter:hover { border-color: var(--dagwick-accent); }
+.dagwick-stat--filter:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 2px; }
+.dagwick-stat--filter.is-active { border-color: var(--dagwick-accent); box-shadow: inset 0 0 0 1px var(--dagwick-accent); }
 
 .dagwick-grades { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 16px 0; }
 .dagwick-gcard {
@@ -348,6 +454,7 @@ html.dark .dagwick {
 }
 .dagwick-dd > .dagwick-select { width: 100%; text-align: left; }
 .dagwick-dd-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dagwick-dd-prefix { color: var(--dagwick-muted); }
 .dagwick-dd > .dagwick-select.is-set { background-image: none; }
 .dagwick-dd-clear {
   position: absolute; top: 50%; right: 6px; transform: translateY(-50%); display: grid; place-items: center;
@@ -382,7 +489,7 @@ html.dark .dagwick {
 .dagwick-fleet-grid { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
 .dagwick-fleet-grid > .dagwick-foot { grid-column: 1; margin-top: 0; }
 .dagwick-toolbar { display: flex; gap: 10px; align-items: center; padding: 10px; border-bottom: 1px solid var(--dagwick-border); background: var(--dagwick-surface); flex-wrap: wrap; }
-.dagwick-search-wrap { position: relative; flex: 0 0 260px; width: 260px; color: var(--dagwick-muted); }
+.dagwick-search-wrap { position: relative; flex: 1 1 160px; max-width: 260px; color: var(--dagwick-muted); }
 .dagwick-search-wrap svg { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .dagwick-search {
   width: 100%; font: inherit; font-size: 14px; padding: 7px 12px 7px 34px; border-radius: 8px;
@@ -390,11 +497,7 @@ html.dark .dagwick {
 }
 .dagwick-search:focus { border-color: var(--dagwick-accent); }
 /* After the base rule above, so it wins at narrow widths. */
-@container dagwick (max-width: 720px) { .dagwick-search-wrap { flex: 1 1 100%; width: 100%; } }
-.dagwick-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 9px; background: var(--dagwick-bg); border: 1px solid var(--dagwick-border); }
-.dagwick-seg button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 0; cursor: pointer; background: transparent; color: var(--dagwick-muted); }
-.dagwick-seg button.is-active { background: var(--dagwick-surface); color: var(--dagwick-text); box-shadow: 0 1px 2px var(--dagwick-shadow); }
-.dagwick-seg button:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+@container dagwick (max-width: 720px) { .dagwick-search-wrap { flex: 1 1 100%; max-width: none; } }
 .dagwick-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px; font-size: 13px; border-bottom: 1px solid var(--dagwick-border); }
 .dagwick-fchip {
   font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; cursor: pointer;
@@ -444,6 +547,43 @@ html.dark .dagwick {
 .dagwick-common-head { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 6px; }
 .dagwick-common-head .dagwick-muted { font-variant-numeric: tabular-nums; }
 
+/* Fleet run reliability (#176): never part of the grade. Fixed columns so the header lines up with the rows. */
+.dagwick-frv {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 24px;
+  margin: 0 0 16px; padding: 12px 16px; border: 1px solid var(--dagwick-border); border-radius: 16px; background: var(--dagwick-bg);
+}
+.dagwick-frv-text { min-width: 0; }
+.dagwick-frv-line { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.dagwick-frv-title { font-weight: 700; margin-right: 6px; }
+.dagwick-frv-top { margin: 4px 0 0; font-size: 13px; }
+.dagwick-frv-dag { color: var(--dagwick-accent); font-weight: 600; text-decoration: none; }
+.dagwick-frv-dag:hover { text-decoration: underline; }
+.dagwick-frv-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dagwick-frv-chip {
+  font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 99px;
+  cursor: pointer; color: var(--dagwick-text); background: var(--dagwick-bg); border: 1px solid var(--dagwick-border);
+}
+.dagwick-frv-chip:hover:not(:disabled) { background: var(--dagwick-surface); }
+.dagwick-frv-chip.is-active { background: var(--dagwick-surface); border-color: var(--dagwick-accent); }
+.dagwick-frv-chip:disabled { opacity: .5; cursor: default; }
+.dagwick-frv-chip:focus-visible { outline: 2px solid var(--dagwick-accent); outline-offset: 1px; }
+.dagwick-lmark { flex: none; display: block; }
+.dagwick-lmark--reliable { fill: var(--dagwick-pass); }
+.dagwick-lmark--at_risk { fill: var(--dagwick-warn); }
+.dagwick-lmark--unreliable { fill: var(--dagwick-fail); }
+.dagwick-lmark--not_enough_runs { stroke: var(--dagwick-muted); }
+.dagwick-list--rv .dagwick-row,
+.dagwick-rows-head { grid-template-columns: 46px minmax(0, 1fr) 120px 96px 26px 10px; }
+.dagwick-rows-head {
+  display: grid; gap: 14px; padding: 8px 16px 8px 13px; border-left: 3px solid transparent; border-bottom: 1px solid var(--dagwick-border);
+  font-size: 11.5px; font-weight: 600; color: var(--dagwick-muted); white-space: nowrap;
+}
+.dagwick-rows-head > :nth-child(4), .dagwick-row-lost { text-align: right; }
+.dagwick-row-rv { display: contents; }
+.dagwick-row-level { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; }
+.dagwick-row-lost { font-size: 13px; white-space: nowrap; }
+.dagwick-row-lost-unit { display: none; }
+
 @container dagwick (max-width: 1100px) {
   .dagwick-fleet-grid { grid-template-columns: minmax(0, 1fr); }
   .dagwick-side { position: static; order: -1; }
@@ -452,8 +592,14 @@ html.dark .dagwick {
   .dagwick-grades { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .dagwick-gcard { grid-template-columns: 1fr; justify-items: start; }
   .dagwick-side { order: 0; }
-  .dagwick-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .dagwick-row, .dagwick-list--rv .dagwick-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .dagwick-row-go { display: none; }
+  /* No room for columns: the reliability cells become a line under the DAG's name. */
+  .dagwick-rows-head { display: none; }
+  .dagwick-row-rv { display: flex; align-items: center; gap: 12px; grid-column: 2 / -1; grid-row: 2; }
+  .dagwick-list--rv .dagwick-row { row-gap: 6px; }
+  .dagwick-row-lost { text-align: left; }
+  .dagwick-row-lost-unit { display: inline; }
 }
 
 /* Seasonal moods: decoration only, behind the hero content */

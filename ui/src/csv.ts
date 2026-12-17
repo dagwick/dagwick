@@ -10,9 +10,12 @@ export const FLEET_COLUMNS = [
   "grade",
   "failing_checks",
   "warning_checks",
+  "acknowledged_checks",
   "expired_acks",
   "runs_30d",
   "success_rate",
+  "reliability",
+  "time_lost_seconds",
 ] as const;
 
 /**
@@ -43,9 +46,12 @@ export function fleetCsv(dags: FleetDag[]): string {
     d.grade,
     ids(d, "fail"),
     ids(d, "warn"),
+    d.counts.ack ?? 0,
     d.expired_acks ?? 0,
     d.health?.runs ?? 0,
     d.health?.success_rate ?? null,
+    d.reliability?.level ?? null,
+    d.reliability?.time_lost?.seconds ?? null,
   ]);
   return [FLEET_COLUMNS, ...rows].map((r) => r.map(cell).join(",")).join("\r\n") + "\r\n";
 }

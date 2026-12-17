@@ -4,6 +4,157 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - unreleased
+
+### Added
+
+- **Filter by acknowledged checks** (#206), so acks can be reviewed before they
+  turn into permanent debt. On the fleet page, the **acknowledged** and **acks
+  expired** figures are filters (shown as chips next to grade, issue and search,
+  cleared with the owner/tag scope), and **Download CSV** honours them; the CSV
+  gains an `acknowledged_checks` column. The DAG tab has an **Acknowledged** tab
+  listing the acknowledged checks with their reason and end date, and the
+  expired acks. `dagwick check --only-acks` lists only those, with the line of
+  each `# dagwick: ack` comment, in every `--format` (in SARIF an ack is a
+  suppressed result); the score and exit status don't change. `/api/score` and
+  `/api/fleet` take an optional `status` filter (`pass`, `warn`, `fail`, `skip`,
+  `ack`, `ack_expired`; repeat it or separate with commas). An expired ack now
+  keeps its `ack_reason`, so it can be reviewed.
+- **`dagwick check --static`: check DAG files without Airflow** (#194, part
+  of #193). It reads the files with `ast` and never imports them or Airflow, so
+  it runs on Airflow 2 and in CI jobs without Airflow. It finds `DAG(...)`,
+  `with DAG(...)` and called `@dag` functions with a literal dag_id, and runs
+  the five checks that read the source: `hardcoded_secrets`,
+  `parse_time_variables`, `dynamic_start_date`, `file_name` and `naming`
+  (literal task ids), with the same result as a loaded DAG. Every other check is
+  SKIP ("Not visible in the source"), never FAIL, and the grade is over the
+  checks that ran, so `--min-grade` works as before. A DAG factory whose
+  dag_ids are built at parse time is listed as "no DAG found statically".
+  `[dagwick]` settings come from `$AIRFLOW_HOME/airflow.cfg` or `--config`.
+- **`dagwick check --static` reads literal values, so 15 more checks run**
+  (#195, part of #193): `owner`, `tags`, `docs`, `schedule`, `catchup`,
+  `auto_pause`, `max_active_runs`, `dagrun_timeout`, `retries`,
+  `execution_timeout`, `failure_alerts`, `retry_alerts`, `depends_on_past`,
+  `decomposition` and `isolated_tasks`. Values come from `DAG(...)` and
+  `@dag(...)` (with the Airflow 2 names `schedule_interval` and `timetable`),
+  `default_args` (of the DAG and of task groups), operator calls and
+  `@task(...)`: literals, names assigned once in the file, `timedelta(...)` and
+  `pendulum.duration(...)`. Dependencies come from `>>`, `<<`,
+  `set_upstream` / `set_downstream`, `chain`, `chain_linear`,
+  `cross_downstream` and TaskFlow results. A value from an import, a function
+  call or `**kwargs`, tasks made in a loop or a condition, and a missing
+  argument whose default comes from Airflow's config or differs between Airflow
+  2 and 3 (`schedule`, `catchup`) are SKIP with a message that says why. A test
+  checks every Airflow example DAG, demo DAG and golden fixture: the static
+  result is the loaded one or SKIP.
+- **Static mode says so in every output, baseline and hook** (#196, part of
+  #193). The text output shows `static, 17 of 24 checks` after each static
+  grade and ends the summary with `(static mode)`. `--format json` gives each
+  DAG `"mode"` (`"static"` or `"full"`), `"checks_run"` and `"checks_total"`;
+  `tests/schemas/check.json` describes the whole JSON output. `--format github`
+  adds ", static mode" to annotation titles and `--format sarif` sets
+  `"mode": "static"` in the run's properties; rule codes don't change. A
+  baseline records the mode it was written in, and using it in the other mode
+  exits with status 2 instead of reporting every skipped problem as fixed. A
+  baseline without a mode is from a full run. The new pre-commit hook
+  `dagwick-static` runs `dagwick check --static` with `language: python`, so
+  pre-commit installs Dagwick and no Airflow is needed.
+- **Static mode is tested where its users are, and documented** (#197, part of
+  #193). CI runs the static tests, `dagwick check --static` on the demo DAGs and
+  `dagwick check` without the flag (exit 2 with the hint) with no Airflow
+  installed and on Airflow 2.10 and 2.11, next to the Airflow 3 matrix. A test
+  runs the static path with `airflow` blocked in `sys.modules` and fails on any
+  attempt to import it, even one that is caught. The README has an "On Airflow
+  2, or no Airflow in CI?" section; `docs/linting.md` has a static mode section
+  (what it can and can't see, which checks run, why a missing `schedule` or
+  `catchup` is SKIP) and how it pairs with Ruff's `AIR` rules on Airflow 2. The
+  PyPI description says the CLI works on Airflow 2 in static mode.
+- **The Run reliability panel on the DAG tab** (#173, epic #165). It replaces
+  Run health next to the score and answers two questions: can I rely on this
+  DAG, and where do its runs lose time? From the top: the summary strip with
+  the reliability level (#169), the critical path of a typical run (#170) with
+  the time lost to retries and waiting on it (#168) beside duration drift
+  (#171), and retry outcomes (#172). One request,
+  a skeleton while it loads, one line when there are no runs, the strip alone
+  before there are enough runs for the rest, and a note when the DAG is paused
+  (the reliability response's `window` adds `paused`). Shape and colour
+  together, never colour alone: an amber dot is a retry, a red square a
+  failure, a hatch is waiting. The columns stack on narrow screens. Never part
+  of the score.
+- **Duration drift** (#171): is the typical run getting slower, and why? The
+  median successful run of the last 7 days against the rest of the window
+  (`4m 28s → 5m 20s · +19 %`), split into the tasks, retries and waiting that
+  caused it, as a diverging bar chart that always adds up to the change
+  (anything medians can't explain is shown as "unattributed"). Only critical-path
+  time counts, so a slower task off the path contributes nothing. One takeaway
+  line, "slower since 26 Nov" when one day explains the change, a green
+  "Stable" line under 10 % and 30 s, and a busy DAG compares its older and newer
+  runs instead of weeks. Click a task's row to highlight it in the critical path.
+  The response's `drift` section is filled in (tests/schemas/reliability.json).
+- **Reliability on the fleet page** (#176). Every DAG gets a **Reliability**
+  column (the level as a mark and a word, its reasons in the tooltip) and a
+  **Time lost (30 d)** column (retries, queue and scheduling in the tooltip).
+  A Sort menu with **Least reliable** and **Most time lost**, filter chips for
+  Unreliable, At risk and Reliable, and a summary line: "3 DAGs unreliable ·
+  7 at risk · 1h 42m lost to retries and queues in 30 days", linking the three
+  DAGs that lost the most. The level uses the DAG tab's rules on the same runs;
+  time lost is estimated from each DAG's newest 10 runs. At most five
+  read-only queries for the whole fleet, however many DAGs (0.25 to 0.45 s for
+  300 DAGs on SQLite). The fleet API adds `reliability` to each DAG, and the
+  CSV adds `reliability` and `time_lost_seconds` columns at the end. Same
+  permissions as before.
+- **Docs: [Run reliability](docs/reliability.md)** (#175): what every number
+  means, how it is worked out, the level's rules and settings, and the limits.
+- **Run reliability data and endpoint** (#167). `GET /dagwick/api/reliability?dag_id=…`
+  returns the data the coming Run reliability panel (#165) is built on: the
+  finished runs of the last 30 days (the newest 500 as records, with every run of
+  the window counted for the summary and the level) with their task counts, every
+  try of the last 60 runs (earlier tries included), and the task graph of each
+  DAG version they used. Same permissions as `/health` (DAG Runs and Task
+  Instances), read-only, at most four queries (eight for a DAG with more than 500
+  runs in the window), and not part of the score.
+  `/health` is unchanged.
+- **Reliability level and the summary strip** (#169). The reliability response's
+  `level` says whether a DAG can be relied on: Reliable, At risk, Unreliable, or
+  Not enough runs (fewer than 10 finished runs), with machine-readable reasons
+  ("1 failed run in the last 7 days"). The last run failing, a success rate
+  below 90 % or stale data (last success older than two schedule intervals;
+  never for DAGs without a schedule) make it Unreliable; 98 %+ success, under
+  2 % retried tasks and no failure in 7 days make it Reliable. Thresholds are
+  set with `[dagwick] reliability = reliable_success:98, unreliable_success:90,
+  reliable_retry_rate:2, quiet_days:7, min_runs:10` (or
+  `AIRFLOW__DAGWICK__RELIABILITY`); invalid values are logged and ignored. A new
+  summary strip component shows the level as a three-step meter with the
+  reasons in its tooltip, plus success rate, retry rate, time since the last
+  failure, time lost to retries and queue (#168) and the last run. Never part
+  of the score.
+- **Retry outcomes** (#172, supersedes #150). The reliability response's
+  `retries` section lists, per task that retried, whether its retries recovered
+  it or ran out, tagged **Failing**, **Flaky** or **Occasional**, with the run
+  time the retries added and a link to the newest retried try's log. It also
+  counts failed runs that recovered on the next run without a code change.
+  Manual clears are not counted as retries; how they are told apart, and when
+  they can't be, is in [docs/retry-outcomes.md](docs/retry-outcomes.md).
+
+- **A demo DAG for Run reliability** (#174), for contributors:
+  `dev/dags/demo_reliability.py` misbehaves on purpose, with a flaky task, a
+  failing one, one that slows down after 20 runs, a long task off the critical
+  path, two tasks queueing on a one-slot pool (`./dev/run.sh` creates it), a
+  mapped task and a task group. `DAGWICK_DEMO_SEED` makes its failures
+  reproducible. `scripts/reliability_fixture.py` saves its sandbox runs as a
+  golden fixture (`tests/golden/reliability_demo.json`) that the backend and UI
+  tests use.
+
+### Changed
+
+- **`dagwick check` without `--static` needs Airflow 3.1+** (#194): when
+  Airflow isn't installed or is older, it exits with status 2 and a one-line
+  hint to use `--static`, instead of a traceback.
+- **Run health is replaced by Run reliability on the DAG tab** (#173). Its
+  failing tasks, flaky tasks, run strip and freshness line are covered by the
+  reliability level, the summary strip and retry outcomes. `/dagwick/api/health`
+  is unchanged and still gives the fleet page its success rates.
+
 ## [0.4.0] - 2026-12-06
 
 > **Check your roles before upgrading.** Dagwick now asks for the same DAG

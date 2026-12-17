@@ -18,7 +18,7 @@ from __future__ import annotations
 import inspect
 import logging
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date
 from enum import Enum
@@ -56,6 +56,69 @@ class Category(str, Enum):
 
 STATUS_CREDIT = {Status.PASS: 1.0, Status.WARN: 0.5, Status.FAIL: 0.0}
 
+# Filtering check lists by status (#206): the statuses, plus "ack_expired" for a check
+# whose ack ended (its status is fail or warn again).
+ACK_EXPIRED = "ack_expired"
+STATUS_FILTERS = (*(s.value for s in Status), ACK_EXPIRED)
+ACKS = frozenset({Status.ACK.value, ACK_EXPIRED})  # acknowledged, or the ack expired
+
+
+def parse_statuses(values: Iterable[str] | None) -> frozenset[str]:
+    """The statuses asked for, from values like ``["ack", "fail,warn"]``.
+
+    Raises ``ValueError`` naming an unknown status. Empty means no filter.
+    """
+    wanted = {v.strip().lower() for value in values or () for v in value.split(",") if v.strip()}
+    unknown = sorted(wanted - set(STATUS_FILTERS))
+    if unknown:
+        raise ValueError(
+            f"unknown status {', '.join(unknown)}; use one of {', '.join(STATUS_FILTERS)}"
+        )
+    return frozenset(wanted)
+
+
+def check_has_status(check: Mapping[str, Any], statuses: Iterable[str]) -> bool:
+    """Whether a check result (a report's ``checks`` entry) has one of ``statuses``."""
+    statuses = set(statuses)
+    return check["status"] in statuses or (ACK_EXPIRED in statuses and bool(check.get(ACK_EXPIRED)))
+
+
+def only_statuses(report: dict[str, Any], statuses: Iterable[str]) -> dict[str, Any]:
+    """A copy of a report whose ``checks`` keep only ``statuses``; the score is unchanged."""
+    statuses = frozenset(statuses)
+    if not statuses:
+        return report
+    return {**report, "checks": [c for c in report["checks"] if check_has_status(c, statuses)]}
+
+
+def dag_has_status(report: Mapping[str, Any], statuses: Iterable[str]) -> bool:
+    """Whether a report or fleet entry has a check with one of ``statuses``, from its counts."""
+    counts = report.get("counts", {})
+    return any(
+        report.get("expired_acks", 0) > 0 if s == ACK_EXPIRED else counts.get(s, 0) > 0
+        for s in statuses
+    )
+
+
+# Why a check is SKIP in static mode when the DAG file doesn't show what it needs.
+NOT_VISIBLE = (
+    "Not visible in the source (set outside this file, or computed when the file is parsed)."
+)
+
+
+class NotVisible(Exception):
+    """Static mode: the DAG file doesn't show this value.
+
+    Raised by the static stand-in for a DAG (``dagwick.static``) when a check asks for
+    something it can't read from the source. Not an ``AttributeError`` on purpose, so
+    ``getattr(dag, name, default)`` can't turn "unknown" into the default. ``why`` says
+    why the value isn't known, when there is more to say than :data:`NOT_VISIBLE`.
+    """
+
+    def __init__(self, name: str, why: str | None = None) -> None:
+        super().__init__(name)
+        self.why = why
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -88,6 +151,9 @@ class Context:
     default_deferrable: bool = False
     typical_run_seconds: float | None = None  # median of the DAG's recent successful runs
     today: date | None = None  # the date acks expire against; None: today
+    # Static mode (dagwick check --static): the DAG is a stand-in read from the source
+    # with ast, never imported. A check that can't judge it from the source returns SKIP.
+    static: bool = False
 
 
 @dataclass(frozen=True)
@@ -121,7 +187,8 @@ class CheckResult:
     points: float
     items: list[str]
     example: str
-    ack_reason: str = ""  # why the DAG breaks this check on purpose (status "ack")
+    # Why the DAG breaks this check on purpose: status "ack", or an expired ack's reason.
+    ack_reason: str = ""
     ack_note: str = ""  # why a "# dagwick: ack" comment for this check was ignored
     ack_until: str = ""  # the last day the ack counts (YYYY-MM-DD), when it has one
     ack_expired: str = ""  # the date an expired ack ended; the check counts again
@@ -266,7 +333,12 @@ def _configured_checks(scoring: Scoring) -> list[tuple[CheckSpec, int]]:
 def _run_one(spec: CheckSpec, dag: Any, context: Context) -> Finding:
     try:
         finding = spec.func(dag, context) if spec.wants_context else spec.func(dag)
+    except NotVisible as unknown:
+        return Finding(Status.SKIP, unknown.why or NOT_VISIBLE)
     except Exception:
+        if context.static:  # the stand-in lacks what the check needs: unknown, not broken
+            log.debug("dagwick check %s can't run statically", spec.id, exc_info=True)
+            return Finding(Status.SKIP, NOT_VISIBLE)
         log.exception("dagwick check %s crashed on DAG %s", spec.id, getattr(dag, "dag_id", "?"))
         return Finding(Status.SKIP, "This check could not run on this DAG.")
     if not isinstance(finding, Finding):
@@ -304,6 +376,7 @@ def _acknowledge(
         ended = ack.until.isoformat()
         return _AckOutcome(
             status,
+            ack.reason,  # kept, so the expired ack can be reviewed
             note=(
                 f"Ack expired on {ended}, so this check counts again. Fix it, or move "
                 "the until date if the reason still holds."

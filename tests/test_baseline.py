@@ -389,6 +389,7 @@ def test_the_file_is_sorted_json_with_one_problem_per_line(tmp_path):
         """\
         {
           "version": 1,
+          "mode": "full",
           "problems": [
             {"dag_id": "bi", "check": "docs", "file": "dags/bi.py"},
             {"dag_id": "etl", "check": "parse_time_variables", "count": 2, "file": "dags/etl.py"},
@@ -402,7 +403,7 @@ def test_the_file_is_sorted_json_with_one_problem_per_line(tmp_path):
 
 def test_an_empty_baseline_is_still_a_baseline(tmp_path):
     text = baseline.dumps(Baseline(), tmp_path)
-    assert text == '{\n  "version": 1,\n  "problems": []\n}\n'
+    assert text == '{\n  "version": 1,\n  "mode": "full",\n  "problems": []\n}\n'
     assert baseline.loads(text, tmp_path) == Baseline()
 
 

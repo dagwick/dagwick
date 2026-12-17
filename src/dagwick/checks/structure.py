@@ -5,7 +5,7 @@ from pathlib import PurePath
 from typing import Any
 
 from dagwick.checks._source import deprecated_imports, parse
-from dagwick.core import Category, Context, Finding, Status, check
+from dagwick.core import Category, Context, Finding, NotVisible, Status, check
 
 SNAKE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)*$")  # dots come from task groups
 
@@ -119,9 +119,15 @@ def isolated_tasks(dag: Any) -> Finding:
     fix="Use snake_case for dag_id and task_ids.",
 )
 def naming(dag: Any) -> Finding:
-    bad = [t.task_id for t in dag.tasks if not SNAKE.match(t.task_id)]
+    try:
+        tasks, unseen = list(dag.tasks), None
+    except NotVisible as exc:  # static mode: judge the tasks the source shows
+        tasks, unseen = list(dag.visible_tasks), exc
+    bad = [t.task_id for t in tasks if not SNAKE.match(t.task_id)]
     if not SNAKE.match(dag.dag_id):
         bad.insert(0, dag.dag_id)
+    if not bad and unseen is not None:
+        raise unseen  # a task the source doesn't show may not be snake_case
     if not bad:
         return Finding(Status.PASS, "dag_id and task_ids are snake_case.")
     noun = "name is" if len(bad) == 1 else "names are"
@@ -180,6 +186,12 @@ def file_name(dag: Any, context: Context) -> Finding:
     ),
 )
 def current_imports(dag: Any, context: Context) -> Finding:
+    if context.static:
+        return Finding(
+            Status.SKIP,
+            "Static mode doesn't import Airflow, which lists the deprecated paths. "
+            "Ruff's AIR3 rules check Airflow 2 to 3 imports.",
+        )
     tree = parse(context.source) if context.source else None
     if tree is None:
         return Finding(Status.SKIP, "The DAG's source code is not available.")

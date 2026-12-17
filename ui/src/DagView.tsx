@@ -1,11 +1,12 @@
 import { type ReactNode, useMemo, useState } from "react";
 
 import { fetchScore, useLoad } from "./api";
+import { type CheckFilter, ackCount, ackLabel, inCheckFilter } from "./acks";
 import { BRAND, VERSION } from "./brand";
 import { CodeBlock, Empty, Loading, Mascot, ScoreRing, brandEyebrow } from "./components";
 import { checkDocsUrl } from "./checkDocs";
 import { canDispute, disputeUrl } from "./dispute";
-import { RunHealth } from "./RunHealth";
+import { ReliabilityView } from "./reliability/ReliabilityView";
 import { ScoreHistory } from "./ScoreHistory";
 import { SeasonEffects, SeasonGreeting } from "./SeasonEffects";
 import { type Thresholds, useThresholds } from "./grades";
@@ -29,8 +30,6 @@ const HEADLINE: Record<Grade, string> = {
   D: "Flickering. This DAG needs attention soon.",
   F: "The flame has gone out. Start with the red items below.",
 };
-
-type Filter = "attention" | "all" | "passed";
 
 const gain = (c: CheckResult) => c.weight - c.points;
 const byPriority = (a: CheckResult, b: CheckResult) =>
@@ -70,11 +69,13 @@ function nextGoal(report: ScoreReport, thresholds: Thresholds) {
   return needed <= 1e-9 ? { grade, picks } : undefined;
 }
 
-function Report({ report }: { report: ScoreReport }) {
+/** A DAG's report (exported for tests; `filter` picks the list it opens on). */
+export function Report({ report, filter: initial }: { report: ScoreReport; filter?: CheckFilter }) {
   const seasonState = useSeason();
   const season = seasonState.season;
   const attention = report.counts.fail + report.counts.warn;
-  const [filter, setFilter] = useState<Filter>(attention ? "attention" : "all");
+  const acks = ackCount(report);
+  const [filter, setFilter] = useState<CheckFilter>(initial ?? (attention ? "attention" : "all"));
   const [openIds, setOpenIds] = useState<Set<string>>(() => {
     const actionable = report.checks.filter((c) => c.fix).sort(byPriority);
     const failing = actionable.filter((c) => c.status === "fail");
@@ -92,9 +93,7 @@ function Report({ report }: { report: ScoreReport }) {
   const visible = useMemo(
     () =>
       report.checks
-        .filter((c) =>
-          filter === "all" ? true : filter === "passed" ? c.status === "pass" : c.status === "fail" || c.status === "warn",
-        )
+        .filter((c) => inCheckFilter(c, filter))
         .sort(byPriority),
     [report, filter],
   );
@@ -176,7 +175,7 @@ function Report({ report }: { report: ScoreReport }) {
         ))}
       </section>
 
-      <RunHealth dagId={report.dag_id} />
+      <ReliabilityView dagId={report.dag_id} />
 
       <ScoreHistory dagId={report.dag_id} />
 
@@ -191,9 +190,16 @@ function Report({ report }: { report: ScoreReport }) {
           <Tab active={filter === "passed"} onClick={() => setFilter("passed")}>
             Passed <span className="dagwick-count">{report.counts.pass}</span>
           </Tab>
+          <Tab active={filter === "acks"} onClick={() => setFilter("acks")}>
+            Acknowledged <span className="dagwick-count">{acks}</span>
+          </Tab>
         </div>
         {visible.length === 0 ? (
-          <div className="dagwick-clear">Nothing here. Every check in this view is passing. ✨</div>
+          <div className="dagwick-clear">
+            {filter === "acks"
+              ? "No check is acknowledged, and no ack has expired."
+              : "Nothing here. Every check in this view is passing. ✨"}
+          </div>
         ) : (
           <ul className="dagwick-checks">
             {visible.map((c) => (
@@ -254,9 +260,7 @@ function CheckRow({ check, open, onToggle }: { check: CheckResult; open: boolean
         </div>
         {check.ack_reason && (
           <div className="dagwick-ack">
-            <span className="dagwick-ack-label">
-              {check.ack_until ? `Acknowledged until ${check.ack_until}` : "Acknowledged"}
-            </span>
+            <span className="dagwick-ack-label">{ackLabel(check)}</span>
             {check.ack_reason}
           </div>
         )}

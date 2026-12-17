@@ -16,7 +16,15 @@ from dagwick import __version__, settings, themes
 from dagwick.checks._sensors import sensor_task_ids
 from dagwick.checks.performance import SLOW_POKE_SECONDS, parse_status
 from dagwick.checks.reliability import LONG_RUN_SECONDS
-from dagwick.core import Context, registered_checks, score_dag
+from dagwick.core import (
+    STATUS_FILTERS,
+    Context,
+    dag_has_status,
+    only_statuses,
+    parse_statuses,
+    registered_checks,
+    score_dag,
+)
 
 log = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).parent / "static"
@@ -30,6 +38,7 @@ NEEDS = {
     "score": ("CODE", "TASK_INSTANCE"),  # checks read the source; sensor checks read TIs
     "history": ("CODE", "VERSION"),  # scores each stored version from its source
     "health": ("RUN", "TASK_INSTANCE"),
+    "reliability": ("RUN", "TASK_INSTANCE"),  # same data as health, per try (#167)
     "fleet": ("CODE", "RUN", "TASK_INSTANCE"),  # scores and run health for every DAG
 }
 
@@ -75,9 +84,10 @@ class _ScoreCache:
         self._data: dict[str, tuple[str, dict[str, Any]]] = {}
         self._lock = threading.Lock()
         self._max = max_entries
-        # dag_id -> (dag_hash, sensor task ids): a version's sensors never change, so
-        # a cache lookup does not need to load the DAG just to find them.
-        self._sensors: dict[str, tuple[str, tuple[str, ...] | None]] = {}
+        # dag_id -> (dag_hash, sensor task ids, version facts): a version's sensors,
+        # task graph and schedule never change, so a cache lookup does not need to
+        # load the DAG just to find them. The fleet page reads the facts (#176).
+        self._sensors: dict[str, tuple[str, tuple[str, ...] | None, Any]] = {}
 
     def get(self, dag_id: str, dag_hash: str) -> dict[str, Any] | None:
         with self._lock:
@@ -96,11 +106,19 @@ class _ScoreCache:
             hit = self._sensors.get(dag_id)
         return hit[1] if hit and hit[0] == dag_hash else MISSING
 
-    def put_sensors(self, dag_id: str, dag_hash: str, sensors: tuple[str, ...] | None) -> None:
+    def put_sensors(
+        self, dag_id: str, dag_hash: str, sensors: tuple[str, ...] | None, facts: Any = None
+    ) -> None:
         with self._lock:
             if dag_id not in self._sensors and len(self._sensors) >= self._max:
                 self._sensors.pop(next(iter(self._sensors)))
-            self._sensors[dag_id] = (dag_hash, sensors)
+            self._sensors[dag_id] = (dag_hash, sensors, facts)
+
+    def facts(self, dag_id: str) -> Any:
+        """The ``reliability.VersionFacts`` of the DAG's version scored last, or None."""
+        with self._lock:
+            hit = self._sensors.get(dag_id)
+        return hit[2] if hit else None
 
 
 _cache = _ScoreCache()
@@ -226,6 +244,18 @@ def _sensor_band(runs: SensorRuns) -> str:
     )
 
 
+def _version_facts(dag_id: str, data: Any) -> Any:
+    """A version's task graph and schedule for the fleet page (#176); None when they
+    cannot be read, so a DAG the fleet can't read never breaks its score."""
+    from dagwick.reliability import version_facts
+
+    try:
+        return version_facts(data)
+    except Exception:
+        log.debug("dagwick: could not read the schedule and tasks of %s", dag_id, exc_info=True)
+        return None
+
+
 def _typical_runs(dag_ids: list[str]) -> dict[str, float]:
     """dag_id -> median seconds of its recent successful runs; {} when unknown."""
     from dagwick.health import typical_run_seconds
@@ -286,8 +316,9 @@ def _score_by_id(
         if sdm is None:
             return None
         dag_hash = sdm.dag_hash
-        sensors = sensor_task_ids(getattr(sdm, "data", None))
-        _cache.put_sensors(dag_id, dag_hash, sensors)
+        data = getattr(sdm, "data", None)
+        sensors = sensor_task_ids(data)
+        _cache.put_sensors(dag_id, dag_hash, sensors, _version_facts(dag_id, data))
     if dags_in_file is None and sdm is not None and getattr(sdm.dag, "fileloc", None):
         dags_in_file = _dags_per_file([sdm.dag.fileloc]).get(sdm.dag.fileloc)
     if facts is None:
@@ -320,8 +351,9 @@ def _score_by_id(
             # read them from the version that is scored; caching the new hash with the
             # old version's sensors would keep a wrong score until the code changes again.
             dag_hash = sdm.dag_hash
-            sensors = sensor_task_ids(getattr(sdm, "data", None))
-            _cache.put_sensors(dag_id, dag_hash, sensors)
+            data = getattr(sdm, "data", None)
+            sensors = sensor_task_ids(data)
+            _cache.put_sensors(dag_id, dag_hash, sensors, _version_facts(dag_id, data))
             sensor_runs = _sensor_runs(dag_id, sensors) if sensors else {}
             key = cache_key()
             cached = _cache.get(dag_id, key)
@@ -391,6 +423,20 @@ def health(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str, 
     return result
 
 
+@app.get("/api/reliability", dependencies=_require_dag_read(*NEEDS["reliability"]))
+def reliability(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str, Any]:
+    from dagwick.reliability import fetch_reliability
+
+    try:
+        found = _dag_exists(dag_id)
+        result = fetch_reliability(dag_id) if found else None
+    except Exception as exc:
+        raise _server_error(f"failed to read run reliability for DAG {dag_id}", exc) from None
+    if result is None:
+        raise HTTPException(status_code=404, detail=NOT_FOUND)
+    return result
+
+
 def _fleet_tags(dag_ids: list[str]) -> dict[str, list[str]]:
     """Every DAG's tags in one query; empty when they cannot be read."""
     from airflow.models.dag import DagTag
@@ -408,6 +454,19 @@ def _fleet_tags(dag_ids: list[str]) -> dict[str, list[str]]:
         log.exception("dagwick: could not read DAG tags for the fleet")
         return {}
     return tags
+
+
+def _fleet_reliability(dag_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Every DAG's reliability level and time lost (#176), from the facts the scores
+    just cached; empty when they cannot be read, so the rest of the page still works."""
+    from dagwick.reliability import fleet_reliability
+
+    try:
+        facts = {dag_id: _cache.facts(dag_id) for dag_id in dag_ids}
+        return fleet_reliability(dag_ids, facts, settings=settings.reliability())
+    except Exception:
+        log.exception("dagwick: could not read run reliability for the fleet")
+        return {}
 
 
 def _fleet_health(dag_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -434,15 +493,38 @@ def history(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str,
     return result
 
 
+STATUS_HELP = (
+    f"Only checks with one of these statuses: {', '.join(STATUS_FILTERS)}. Repeat the "
+    "parameter or separate them with commas. ack_expired is a check whose ack has ended."
+)
+StatusFilter = Annotated[list[str] | None, Query(description=STATUS_HELP)]
+BAD_STATUS = f"Unknown status. Use one or more of: {', '.join(STATUS_FILTERS)}."
+
+
+def _statuses(status: list[str] | None) -> frozenset[str]:
+    """The ``status`` query parameter, read; 422 naming the statuses it accepts."""
+    try:
+        if status and len(status) > len(STATUS_FILTERS):
+            raise ValueError("too many status values")
+        return parse_statuses(status)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=BAD_STATUS) from None
+
+
 @app.get("/api/score", dependencies=_require_dag_read(*NEEDS["score"]))
-def score(dag_id: str = Query(..., min_length=1, max_length=250)) -> dict[str, Any]:
+def score(
+    dag_id: str = Query(..., min_length=1, max_length=250), status: StatusFilter = None
+) -> dict[str, Any]:
+    """A DAG's score and checks. ``status`` keeps only the checks with those statuses
+    (for example ``ack,ack_expired``); the score and counts are unchanged."""
+    wanted = _statuses(status)
     try:
         report = _score_by_id(dag_id)
     except Exception as exc:
         raise _server_error(f"failed to score DAG {dag_id}", exc) from None
     if report is None:
         raise HTTPException(status_code=404, detail=NOT_FOUND)
-    return report
+    return only_statuses(report, wanted)
 
 
 def fleet_entry(
@@ -452,8 +534,10 @@ def fleet_entry(
     report: dict[str, Any],
     health: dict[str, Any] | None = None,
     tags: list[str] | None = None,
+    reliability: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compact per-DAG summary for the fleet page; issues sorted worst first."""
+    """Compact per-DAG summary for the fleet page; issues sorted worst first.
+    ``reliability`` is left out when it couldn't be read."""
     issues = [
         {
             "id": c["id"],
@@ -465,7 +549,7 @@ def fleet_entry(
         if c["status"] in ("fail", "warn")
     ]
     issues.sort(key=lambda i: (i["status"] != "fail", -i["gain"]))
-    return {
+    entry = {
         "dag_id": dag_id,
         "score": report["score"],
         "grade": report["grade"],
@@ -477,17 +561,26 @@ def fleet_entry(
         "issues": issues,
         "health": health or {"runs": 0, "success_rate": None},
     }
+    if reliability is not None:
+        entry["reliability"] = reliability
+    return entry
 
 
 # Like Airflow's own DAG list: the sub-permissions are checked once for the page, and
 # get_authorized_dag_ids below narrows the list to the DAGs this user may read.
 @app.get("/api/fleet", dependencies=_require_dag_read(*NEEDS["fleet"], dag=False))
-def fleet(user: Annotated[Any, _user()]) -> dict[str, Any]:
-    """Scores for every active DAG the current user may read."""
+def fleet(user: Annotated[Any, _user()], status: StatusFilter = None) -> dict[str, Any]:
+    """Scores for every active DAG the current user may read.
+
+    ``status`` keeps only the DAGs with at least one check of those statuses (for
+    example ``ack`` for the DAGs that acknowledge a check).
+    """
     from airflow.api_fastapi.app import get_auth_manager
     from airflow.models.dag import DagModel
     from airflow.utils.session import create_session
     from sqlalchemy import select
+
+    wanted = _statuses(status)
 
     try:
         allowed = get_auth_manager().get_authorized_dag_ids(user=user, method="GET")
@@ -504,17 +597,29 @@ def fleet(user: Annotated[Any, _user()]) -> dict[str, Any]:
         health = _fleet_health(dag_ids)
         tags = _fleet_tags(dag_ids)
         runs = _typical_runs(dag_ids)
-        dags = []
+        scored = []
         for dag_id, is_paused, owners, fileloc in rows:
             report = _score_by_id(
                 dag_id, per_file.get(fileloc), facts.get(dag_id, (None, None)), runs.get(dag_id)
             )
             if report is not None:
-                dags.append(
-                    fleet_entry(
-                        dag_id, is_paused, owners, report, health.get(dag_id), tags.get(dag_id)
-                    )
-                )
+                scored.append((dag_id, is_paused, owners, report))
+        # After scoring: each DAG's version facts are cached by then.
+        reliability = _fleet_reliability([dag_id for dag_id, *_ in scored])
+        dags = [
+            fleet_entry(
+                dag_id,
+                is_paused,
+                owners,
+                report,
+                health.get(dag_id),
+                tags.get(dag_id),
+                reliability.get(dag_id),
+            )
+            for dag_id, is_paused, owners, report in scored
+        ]
+        if wanted:
+            dags = [d for d in dags if dag_has_status(d, wanted)]
     except Exception as exc:
         raise _server_error("failed to build fleet view", exc) from None
     return {"dags": dags, "truncated": len(rows) >= FLEET_LIMIT}

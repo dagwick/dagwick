@@ -13,6 +13,9 @@ dagwick check dags/ --min-grade C   # grade every DAG from A to F
 dagwick fix dags/ --write           # fix what can be fixed safely
 ```
 
+New to Dagwick? [Your Airflow DAG passed code review. It will still break at 3am](https://medium.com/@sakoranj2001/your-airflow-dag-passed-code-review-it-will-still-break-at-3am-9923287077b7)
+is a short tour of what it checks and why.
+
 ![Dagwick: grade your Airflow DAGs from A to F, right inside the Airflow UI](https://raw.githubusercontent.com/dagwick/dagwick/main/docs/banner.png)
 
 ![Dagwick in 15 seconds: a DAG's Dagwick tab with its score, run health and score history, then the fleet page filtered by a common issue](https://raw.githubusercontent.com/dagwick/dagwick/main/docs/demo.gif)
@@ -78,15 +81,19 @@ like values written in the DAG file.
   parse time, deprecated Airflow imports, hard-coded secrets (the value is
   never shown), a `start_date` that moves on every parse, and sensors that
   hold a worker slot while they wait.
-- **Run health** next to the score: success rate, retries, typical run time
-  and its trend over the last 30 days, and whether the data is fresh (the last
-  success against the schedule, and missed runs). It never changes the score.
+- **Run reliability** next to the score: can you rely on this DAG
+  (Reliable, At risk or Unreliable, and why), its success and retry rates over
+  the last 30 days, the time its runs lose to retries and waiting, the critical
+  path of a typical run, and which retried tasks are flaky and which are
+  failing. The fleet page shows every DAG's level and time lost. It never
+  changes the score. See
+  [Run reliability](https://github.com/dagwick/dagwick/blob/main/docs/reliability.md).
 - **Score history:** the score of each of the last 20 versions of a DAG, and
   which checks started or stopped passing at each step.
 - **A fleet page** that grades all the DAGs you can see and shows the most
   common issues. **Download CSV** saves the DAGs shown (dag_id, owners, tags,
-  score, grade, failing and warning checks, expired acks, runs and success
-  rate over 30 days). The file is built in your browser from what you are allowed to see.
+  score, grade, failing, warning and acknowledged checks, expired acks, runs and success
+  rate over 30 days, reliability level and time lost). The file is built in your browser from what you are allowed to see.
   To put the same data in a dashboard, see
   [Fleet data in a dashboard](https://github.com/dagwick/dagwick/blob/main/docs/dashboards.md).
 - **`dagwick check`, `dagwick fix` and pre-commit hooks** to lint and fix DAG
@@ -142,6 +149,24 @@ comment.
   a warning on the check, and that ack has no end date until you correct it.
 - Dagwick reads the comment from the DAG's source code; it never runs the file.
 
+**Review your acks**, so they don't turn into permanent debt:
+
+- On the fleet page, click the **acknowledged** or **acks expired** figure to
+  list only the DAGs with an ack, or with an expired one. The filter shows as a
+  chip next to grade, issue and search, and **Download CSV** saves only those
+  DAGs (with an `acknowledged_checks` column next to `expired_acks`).
+- On the DAG tab, the **Acknowledged** tab, next to Needs attention, All checks
+  and Passed, lists the acknowledged checks with their reason and end date, and
+  the expired acks.
+- `dagwick check dags/ --only-acks` lists only the acknowledged checks and
+  expired acks, with their reason, end date and the line of the comment, in
+  every `--format` (text, `json`, `github` and `sarif`, where an ack is a
+  suppressed result). It doesn't change the score or the exit status.
+- The API takes an optional `status` filter: `/dagwick/api/score?dag_id=…&status=ack,ack_expired`
+  keeps only those checks (the score and counts stay the DAG's own), and
+  `/dagwick/api/fleet?status=ack` only the DAGs with such a check. The statuses
+  are `pass`, `warn`, `fail`, `skip`, `ack` and `ack_expired`.
+
 **Checks you can acknowledge** (use the id in the comment):
 
 | Check | Id | The reason must say |
@@ -176,7 +201,7 @@ dagwick fix dags/ --write           # fix what can be fixed safely
 dagwick explain retries             # why a check exists, with bad and good code
 ```
 
-- `dagwick check` needs Airflow installed next to it, and it **imports the
+- `dagwick check` needs Airflow 3.1+ installed next to it, and it **imports the
   DAG files**, so their top-level code runs, as in Airflow's DAG processor.
   The Airflow plugin itself never runs DAG code.
 - `dagwick fix` never imports or runs the files. It moves deprecated imports
@@ -198,14 +223,44 @@ pre-commit:
       args: [--min-grade, C]   # default: D
 ```
 
-The hooks use `language: system`, so run pre-commit where Airflow and Dagwick
-are installed. **[Lint and fix your DAGs](https://github.com/dagwick/dagwick/blob/main/docs/linting.md)**
+The `dagwick` and `dagwick-fix` hooks use `language: system`, so run
+pre-commit where Airflow and Dagwick are installed.
+
+### On Airflow 2, or no Airflow in CI?
+
+Use static mode. It reads the DAG files without importing them or Airflow, so
+it needs nothing but Dagwick and works the same on Airflow 2:
+
+```bash
+pip install dagwick
+dagwick check --static dags/ --min-grade C
+```
+
+It runs the checks the file can answer (secrets, retries, timeouts, alerts,
+owner, docs, tags, ...) and skips, never fails, what it can't see, like a
+value imported from another module. Each grade says how many checks ran:
+`A  95.0  my_dag  (dags/my_dag.py)  static, 17 of 24 checks`. In pre-commit,
+use the `dagwick-static` hook: pre-commit installs Dagwick for it.
+
+```yaml
+- repo: https://github.com/dagwick/dagwick
+  rev: v0.5.0
+  hooks:
+    - id: dagwick-static
+      args: [--min-grade, C]   # default: D
+```
+
+Without `--static`, `dagwick check` on Airflow 2 exits with status 2 and
+suggests it. [What static mode can and can't see](https://github.com/dagwick/dagwick/blob/main/docs/linting.md#static-mode-airflow-2-or-no-airflow).
+
+**[Lint and fix your DAGs](https://github.com/dagwick/dagwick/blob/main/docs/linting.md)**
 has everything else: exit codes, a GitHub Actions workflow, how to adopt it in
 an existing repository, and how it fits next to Ruff's Airflow rules.
 
 ## Requirements
 
-- Apache Airflow 3.1 or newer
+- Apache Airflow 3.1 or newer for the plugin and `dagwick check`
+  (`dagwick check --static` needs no Airflow, and works on Airflow 2)
 - Python 3.10 – 3.15
 
 Dagwick has no dependencies of its own, so installing it never changes your
@@ -237,7 +292,7 @@ that DAG's grade:
 | --- | --- |
 | Score on the DAG tab | DAG Code, Task Instances |
 | Score history | DAG Code, DAG Versions |
-| Run health | DAG Runs, Task Instances |
+| Run reliability | DAG Runs, Task Instances |
 | Fleet page | DAG Code, DAG Runs, Task Instances |
 
 Airflow's built-in roles normally include these; check any custom roles.
