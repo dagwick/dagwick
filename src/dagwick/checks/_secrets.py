@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import ast
+import functools
 import re
+
+from dagwick.checks._source import PER_FILE
 
 _PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}")
 
@@ -97,6 +100,11 @@ def _target_name(target: ast.expr) -> str | None:
 
 
 def find_secrets(tree: ast.Module) -> list[tuple[int, str]]:
+    return list(_find_secrets(tree))
+
+
+@functools.lru_cache(maxsize=PER_FILE)  # one scan per file, however many DAGs it defines
+def _find_secrets(tree: ast.Module) -> tuple[tuple[int, str], ...]:
     found: set[tuple[int, str]] = set()
 
     def named(line: int, name: str | None, value: ast.AST | None) -> None:
@@ -125,4 +133,4 @@ def find_secrets(tree: ast.Module) -> list[tuple[int, str]]:
             for match in URI_PASSWORD.finditer(node.value):
                 if not is_placeholder(match.group(1)):
                     found.add((node.lineno, "password in a connection URI"))
-    return sorted(found)
+    return tuple(sorted(found))

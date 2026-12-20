@@ -12,6 +12,7 @@ false alarm. Read-only, bounded queries; not part of the score.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import statistics
 from dataclasses import dataclass
@@ -176,9 +177,26 @@ def fire_times(schedule: Schedule, since: datetime, until: datetime, anchor: dat
 
 
 def expected_interval(schedule: Schedule, now: datetime) -> float | None:
-    """The typical gap between runs in seconds: the delta, or the median cron gap."""
+    """The typical gap between runs in seconds: the delta, or the median cron gap.
+
+    The cron gap is measured up to ``now`` rounded down to the hour, and remembered
+    per schedule for that hour: walking a frequent cron back 90 days takes thousands
+    of steps, and a fleet has many DAGs on the same few schedules.
+    """
     if schedule.delta_seconds:
         return schedule.delta_seconds
+    if not schedule.crons:
+        return None
+    hour = _utc(now).replace(minute=0, second=0, microsecond=0)
+    try:
+        return _cron_interval(schedule.crons, schedule.tz, hour)
+    except TypeError:  # a time zone that can't be a cache key: measure it uncached
+        return _cron_interval.__wrapped__(schedule.crons, schedule.tz, hour)
+
+
+@functools.lru_cache(maxsize=512)
+def _cron_interval(crons: tuple[str, ...], tz: tzinfo, now: datetime) -> float | None:
+    schedule = Schedule(crons=crons, tz=tz)
     times, _ = fire_times(schedule, now - timedelta(days=WINDOW_DAYS * 3), now, None)
     if len(times) < 2:
         # A rare schedule (say, yearly): look further back for two runs.

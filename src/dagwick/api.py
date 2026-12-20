@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Any
@@ -228,6 +229,59 @@ def _sensor_runs(dag_id: str, task_ids: tuple[str, ...]) -> SensorRuns:
     }
 
 
+def _fleet_sensor_runs(sensors: dict[str, tuple[str, ...]]) -> dict[str, SensorRuns]:
+    """:func:`_sensor_runs` for many DAGs in two queries; {} when they cannot be read,
+    so each DAG then reads its own."""
+    import statistics
+    from datetime import datetime, timedelta, timezone
+
+    from airflow.models.taskinstance import TaskInstance
+    from airflow.models.taskreschedule import TaskReschedule
+    from airflow.utils.session import create_session
+    from sqlalchemy import select
+
+    wanted = {(dag_id, t) for dag_id, task_ids in sensors.items() for t in task_ids}
+    if not wanted:
+        return {}
+    dag_ids = sorted(sensors)
+    task_ids = sorted({t for _, t in wanted})
+    since = datetime.now(timezone.utc) - timedelta(days=SENSOR_WINDOW_DAYS)
+    durations: dict[tuple[str, str], list[float]] = {}
+    try:
+        with create_session() as session:
+            for dag_id, task_id, duration in session.execute(
+                select(TaskInstance.dag_id, TaskInstance.task_id, TaskInstance.duration).where(
+                    TaskInstance.dag_id.in_(dag_ids),
+                    TaskInstance.task_id.in_(task_ids),
+                    TaskInstance.state == "success",
+                    TaskInstance.end_date >= since,
+                )
+            ).all():
+                if duration is not None and (dag_id, task_id) in wanted:
+                    durations.setdefault((dag_id, task_id), []).append(float(duration))
+            rescheduled = set(
+                session.execute(
+                    select(TaskInstance.dag_id, TaskInstance.task_id)
+                    .join(TaskReschedule, TaskReschedule.ti_id == TaskInstance.id)
+                    .where(TaskInstance.dag_id.in_(dag_ids), TaskInstance.task_id.in_(task_ids))
+                    .distinct()
+                ).all()
+            )
+        return {
+            dag_id: {
+                t: (
+                    statistics.median(durations[(dag_id, t)]) if (dag_id, t) in durations else None,
+                    (dag_id, t) in rescheduled,
+                )
+                for t in task_ids
+            }
+            for dag_id, task_ids in sensors.items()
+        }
+    except Exception:
+        log.exception("dagwick: could not read sensor history for the fleet")
+        return {}
+
+
 def _default_deferrable() -> bool:
     from airflow.configuration import conf
 
@@ -297,11 +351,59 @@ def _latest_dag_hash(dag_id: str) -> str | None:
         return None
 
 
+def _latest_dag_hashes(dag_ids: list[str]) -> dict[str, str]:
+    """:func:`_latest_dag_hash` for many DAGs in one query; a DAG left out (or {} when
+    the query fails) is looked up on its own."""
+    from airflow.models.dag_version import DagVersion
+    from airflow.models.serialized_dag import SerializedDagModel
+    from airflow.utils.session import create_session
+    from sqlalchemy import and_, func, select
+
+    if not dag_ids:
+        return {}
+    newest = (
+        select(DagVersion.dag_id, func.max(DagVersion.version_number).label("number"))
+        .join(SerializedDagModel, SerializedDagModel.dag_version_id == DagVersion.id)
+        .where(DagVersion.dag_id.in_(dag_ids))
+        .group_by(DagVersion.dag_id)
+        .subquery()
+    )
+    try:
+        with create_session() as session:
+            rows = session.execute(
+                select(SerializedDagModel.dag_id, SerializedDagModel.dag_hash)
+                .join(DagVersion, SerializedDagModel.dag_version_id == DagVersion.id)
+                .join(
+                    newest,
+                    and_(
+                        DagVersion.dag_id == newest.c.dag_id,
+                        DagVersion.version_number == newest.c.number,
+                    ),
+                )
+            ).all()
+        return {dag_id: dag_hash for dag_id, dag_hash in rows if dag_hash}
+    except Exception:
+        log.debug("dagwick: could not read the DAG hashes of the fleet", exc_info=True)
+        return {}
+
+
+@dataclass
+class _FleetReads:
+    """What the fleet page reads once for all its DAGs instead of once per DAG."""
+
+    hashes: dict[str, str]
+    sensor_runs: dict[str, SensorRuns]  # for the sensors cached for each DAG's hash
+    default_deferrable: bool
+    scoring: Any
+    sources: dict[str, str] = field(default_factory=dict)  # source hash -> source
+
+
 def _score_by_id(
     dag_id: str,
     dags_in_file: int | None = None,
     facts: FileFacts | None = None,
     run_seconds: float | object | None = MISSING,
+    reads: _FleetReads | None = None,
 ) -> dict[str, Any] | None:
     from airflow.models.serialized_dag import SerializedDagModel
 
@@ -309,7 +411,12 @@ def _score_by_id(
     # is the expensive part, and the fleet page would otherwise pay it for every DAG
     # on every request, even when every score is already cached.
     sdm = None
-    dag_hash = None if dags_in_file is None else _latest_dag_hash(dag_id)
+    if dags_in_file is None:
+        dag_hash = None
+    elif reads is not None and dag_id in reads.hashes:
+        dag_hash = reads.hashes[dag_id]
+    else:
+        dag_hash = _latest_dag_hash(dag_id)
     sensors = _cache.sensors(dag_id, dag_hash) if dag_hash else MISSING
     if sensors is MISSING:
         sdm = SerializedDagModel.get(dag_id)
@@ -325,11 +432,16 @@ def _score_by_id(
         facts = _file_facts([dag_id]).get(dag_id, (None, None))
     source_hash, parse_seconds = facts
     parse_band = parse_status(parse_seconds).value
-    sensor_runs = _sensor_runs(dag_id, sensors) if sensors else {}
+    if reads is not None and sdm is None and dag_id in reads.sensor_runs:
+        sensor_runs = reads.sensor_runs[dag_id]  # read for the sensors cached for dag_hash
+    else:
+        sensor_runs = _sensor_runs(dag_id, sensors) if sensors else {}
     if run_seconds is MISSING:
         run_seconds = _typical_runs([dag_id]).get(dag_id)
-    default_deferrable = _default_deferrable()
-    scoring = settings.scoring()
+    if reads is not None:
+        default_deferrable, scoring = reads.default_deferrable, reads.scoring
+    else:
+        default_deferrable, scoring = _default_deferrable(), settings.scoring()
 
     def cache_key() -> str:
         return (
@@ -359,9 +471,16 @@ def _score_by_id(
             cached = _cache.get(dag_id, key)
             if cached is not None:
                 return cached
+    source = None
+    if source_hash:
+        source = reads.sources.get(source_hash) if reads is not None else None
+        if source is None:
+            source = _source(dag_id)
+            if reads is not None and source is not None:
+                reads.sources[source_hash] = source  # the file's other DAGs share it
     context = Context(
         dags_in_file=dags_in_file,
-        source=_source(dag_id) if source_hash else None,
+        source=source,
         parse_seconds=parse_seconds,
         sensor_tasks=sensors,
         sensor_runs=sensor_runs,
@@ -566,6 +685,21 @@ def fleet_entry(
     return entry
 
 
+def _fleet_reads(dag_ids: list[str]) -> _FleetReads:
+    hashes = _latest_dag_hashes(dag_ids)
+    sensors = {}
+    for dag_id, dag_hash in hashes.items():
+        cached = _cache.sensors(dag_id, dag_hash)
+        if cached is not MISSING and cached:
+            sensors[dag_id] = cached
+    return _FleetReads(
+        hashes=hashes,
+        sensor_runs=_fleet_sensor_runs(sensors),
+        default_deferrable=_default_deferrable(),
+        scoring=settings.scoring(),
+    )
+
+
 # Like Airflow's own DAG list: the sub-permissions are checked once for the page, and
 # get_authorized_dag_ids below narrows the list to the DAGs this user may read.
 @app.get("/api/fleet", dependencies=_require_dag_read(*NEEDS["fleet"], dag=False))
@@ -597,10 +731,15 @@ def fleet(user: Annotated[Any, _user()], status: StatusFilter = None) -> dict[st
         health = _fleet_health(dag_ids)
         tags = _fleet_tags(dag_ids)
         runs = _typical_runs(dag_ids)
+        reads = _fleet_reads(dag_ids)
         scored = []
         for dag_id, is_paused, owners, fileloc in rows:
             report = _score_by_id(
-                dag_id, per_file.get(fileloc), facts.get(dag_id, (None, None)), runs.get(dag_id)
+                dag_id,
+                per_file.get(fileloc),
+                facts.get(dag_id, (None, None)),
+                runs.get(dag_id),
+                reads,
             )
             if report is not None:
                 scored.append((dag_id, is_paused, owners, report))

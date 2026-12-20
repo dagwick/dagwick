@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - unreleased
+
+### Fixed
+
+- **The fleet page loads in about a second instead of ten** with 1,000 DAGs. The
+  first load after the api-server starts scored every DAG and, for each one, walked
+  its cron schedule back 90 days (up to 2,000 steps) and re-read its whole file; a
+  file that defines many DAGs was read once per DAG. A schedule's interval is now
+  measured once per schedule, and a file once for all its DAGs. Later loads read
+  each DAG's version hash and sensor history in one query for the whole fleet
+  instead of one or three per DAG (about 200 ms down to 35 ms), and the page asks
+  for its settings and seasonal theme while the fleet is still loading, not after.
+  Rows off the screen are laid out only when scrolled to, so a big fleet is on
+  screen sooner. Scores, grades and every other output are unchanged.
+
 ## [0.5.0] - 2026-12-17
 
 ### Added

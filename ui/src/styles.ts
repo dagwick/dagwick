@@ -507,6 +507,8 @@ html.dark .dagwick {
 
 .dagwick-rows { list-style: none; margin: 0; padding: 0; }
 .dagwick-rows li + li { border-top: 1px solid var(--dagwick-border); }
+/* A big fleet is thousands of rows: lay out and paint only those near the screen. */
+.dagwick-rows > li { content-visibility: auto; contain-intrinsic-size: auto 92px; }
 .dagwick-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 14px; align-items: center;
   padding: 12px 16px 12px 13px; color: inherit; text-decoration: none; border-left: 3px solid transparent;
