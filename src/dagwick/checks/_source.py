@@ -6,8 +6,13 @@ import importlib
 import importlib.util
 import sys
 
+# The tree of a source is shared (``parse`` is cached), so what a file says is worked out
+# once per tree and kept with it: a file that defines many DAGs is read once, not once per
+# DAG. The caches hold as many trees as ``parse`` does; nothing changes a tree.
+PER_FILE = 64
 
-@functools.lru_cache(maxsize=64)
+
+@functools.lru_cache(maxsize=PER_FILE)
 def parse(source: str) -> ast.Module | None:
     try:
         return ast.parse(source)
@@ -18,6 +23,7 @@ def parse(source: str) -> ast.Module | None:
 DAG_MODULES = ("airflow.sdk", "airflow.decorators")
 
 
+@functools.lru_cache(maxsize=PER_FILE)
 def _dag_decorator(tree: ast.Module):
     names: set[str] = set()
     modules: set[str] = set()
@@ -93,6 +99,11 @@ def _variable_names(tree: ast.Module) -> set[str]:
 
 
 def variable_get_lines(tree: ast.Module) -> list[int]:
+    return list(_variable_get_lines(tree))
+
+
+@functools.lru_cache(maxsize=PER_FILE)
+def _variable_get_lines(tree: ast.Module) -> tuple[int, ...]:
     names = _variable_names(tree)
 
     def is_variable_get(func: ast.expr) -> bool:
@@ -105,7 +116,7 @@ def variable_get_lines(tree: ast.Module) -> list[int]:
 
     visitor = _ParseTimeCalls(is_variable_get, _dag_decorator(tree))
     visitor.visit(tree)
-    return sorted(set(visitor.lines))
+    return tuple(sorted(set(visitor.lines)))
 
 
 def lines_set_true(tree: ast.Module, names: frozenset[str]) -> list[tuple[int, str]]:
@@ -114,6 +125,11 @@ def lines_set_true(tree: ast.Module, names: frozenset[str]) -> list[tuple[int, s
     Finds ``depends_on_past=True`` on a call and ``"depends_on_past": True`` in a dict,
     such as default_args.
     """
+    return list(_lines_set_true(tree, names))
+
+
+@functools.lru_cache(maxsize=PER_FILE)
+def _lines_set_true(tree: ast.Module, names: frozenset[str]) -> tuple[tuple[int, str], ...]:
     found: set[tuple[int, str]] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.keyword):
@@ -129,7 +145,7 @@ def lines_set_true(tree: ast.Module, names: frozenset[str]) -> list[tuple[int, s
         for name, value in pairs:
             if name in names and isinstance(value, ast.Constant) and value.value is True:
                 found.add((value.lineno, name))
-    return sorted(found)
+    return tuple(sorted(found))
 
 
 NEVER_IMPORT = ("airflow.providers.", "airflow.example_dags")
@@ -176,6 +192,11 @@ def airflow_redirects(module: str) -> dict[str, str]:
 
 
 def deprecated_imports(tree: ast.Module) -> list[tuple[int, str, str]]:
+    return list(_deprecated_imports(tree))
+
+
+@functools.lru_cache(maxsize=PER_FILE)
+def _deprecated_imports(tree: ast.Module) -> tuple[tuple[int, str, str], ...]:
     found = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
@@ -185,7 +206,7 @@ def deprecated_imports(tree: ast.Module) -> list[tuple[int, str, str]]:
             target = redirects.get(alias.name)
             if target:
                 found.append((node.lineno, f"{node.module}.{alias.name}", target))
-    return sorted(found)
+    return tuple(sorted(found))
 
 
 # --- start_date that changes on every parse -------------------------------------
@@ -289,6 +310,11 @@ class _Assignments:
         return None
 
 
+@functools.lru_cache(maxsize=PER_FILE)
+def _assignments(tree: ast.Module) -> _Assignments:
+    return _Assignments(tree)
+
+
 def _value_of(assigned: _Assignments, name: ast.Name) -> ast.expr | None:
     return assigned.value_of(name)
 
@@ -386,26 +412,24 @@ def _start_date_values(
     default_args= written inside it count; the variables they use are still followed
     wherever they are set.
     """
-    is_dag = _dag_decorator(tree)
-    calls = _StartDateCalls(is_dag)
-    calls.visit(tree)
+    calls, nodes = _start_date_sites(tree)
     values = [
         keyword.value
-        for call, at_parse_time in calls.found
-        if (at_parse_time or _builds_dag_or_task(call, is_dag)) and _inside(call, span)
+        for call in calls
+        if _inside(call, span)
         for keyword in call.keywords
         if keyword.arg == "start_date"
     ]
     passed = {
         node.value.id
-        for node in ast.walk(tree)
+        for node in nodes
         if isinstance(node, ast.keyword)
         and node.arg == "default_args"
         and isinstance(node.value, ast.Name)
         and _inside(node.value, span)
     }
     followed: set[int] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if (
             isinstance(node, ast.keyword)
             and node.arg == "default_args"
@@ -430,6 +454,27 @@ def _start_date_values(
     return values
 
 
+@functools.lru_cache(maxsize=PER_FILE)
+def _start_date_sites(tree: ast.Module) -> tuple[tuple[ast.Call, ...], tuple[ast.AST, ...]]:
+    """What :func:`_start_date_values` reads, whichever DAG asks: the calls whose
+    start_date= counts, and, in walk order, the ``default_args=`` keywords and the
+    assignments."""
+    is_dag = _dag_decorator(tree)
+    calls = _StartDateCalls(is_dag)
+    calls.visit(tree)
+    counted = tuple(
+        call
+        for call, at_parse_time in calls.found
+        if at_parse_time or _builds_dag_or_task(call, is_dag)
+    )
+    nodes = tuple(
+        node
+        for node in ast.walk(tree)
+        if (isinstance(node, ast.keyword) and node.arg == "default_args") or _assign_targets(node)
+    )
+    return counted, nodes
+
+
 def _str_arg(call: ast.Call, name: str, position: int) -> str | None:
     for keyword in call.keywords:
         if keyword.arg == name:
@@ -447,6 +492,20 @@ def dag_span(tree: ast.Module, dag_id: str) -> Span | None:
     function. None when the file defines one DAG, or this DAG can't be found by a
     literal dag_id (a DAG factory, for example): then the whole file is about it.
     """
+    count, nodes = _dags_defined(tree)
+    if count < 2:
+        return None
+    mine = nodes.get(dag_id, ())
+    if len(mine) != 1:
+        return None
+    node = mine[0]
+    first = min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))])
+    return first, node.end_lineno
+
+
+@functools.lru_cache(maxsize=PER_FILE)
+def _dags_defined(tree: ast.Module) -> tuple[int, dict[str | None, tuple[ast.AST, ...]]]:
+    """How many DAG definitions the file has, and the nodes defining each dag_id."""
     is_dag = _dag_decorator(tree)
     with_blocks = {
         id(item.context_expr): node
@@ -466,14 +525,10 @@ def dag_span(tree: ast.Module, dag_id: str) -> Span | None:
             name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
             if name == "DAG":
                 defined.append((_str_arg(node, "dag_id", 0), with_blocks.get(id(node), node)))
-    if len(defined) < 2:
-        return None
-    mine = [node for found, node in defined if found == dag_id]
-    if len(mine) != 1:
-        return None
-    node = mine[0]
-    first = min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))])
-    return first, node.end_lineno
+    by_id: dict[str | None, list[ast.AST]] = {}
+    for found, node in defined:
+        by_id.setdefault(found, []).append(node)
+    return len(defined), {found: tuple(nodes) for found, nodes in by_id.items()}
 
 
 def moving_start_dates(tree: ast.Module, span: Span | None = None) -> list[tuple[int, str]]:
@@ -483,7 +538,7 @@ def moving_start_dates(tree: ast.Module, span: Span | None = None) -> list[tuple
     ``(20, "START (datetime.now() on line 5)")``. With ``span``, only those one DAG
     uses (see :func:`dag_span`).
     """
-    assigned = _Assignments(tree)
+    assigned = _assignments(tree)
     checked: set[int] = set()
     found: set[tuple[int, str]] = set()
     for value in _start_date_values(tree, assigned, span):

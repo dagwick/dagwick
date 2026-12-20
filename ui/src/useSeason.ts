@@ -46,6 +46,15 @@ function loadThemes() {
 }
 
 /**
+ * Start reading the theme list and the settings now, so the seasonal look is ready when
+ * the page is: the fleet page calls it while its own data is still loading.
+ */
+export function preloadSeason() {
+  loadThemes().catch(() => undefined);
+  loadConfig().catch(() => undefined);
+}
+
+/**
  * The banner's seasonal look for this viewer.
  *
  * A theme showing on Airflow (by date, or applied by this viewer) sets it. Otherwise

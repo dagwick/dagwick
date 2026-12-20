@@ -57,7 +57,13 @@ flowchart LR
 6. The JSON report goes back to the UI, which renders it.
 
 The fleet page does the same for every DAG the user may read, using
-`get_authorized_dag_ids` to narrow the list first.
+`get_authorized_dag_ids` to narrow the list first. What doesn't change from one
+DAG to the next is read once for the whole page: each DAG's latest version hash,
+the sensor history of every DAG with sensors, the settings, and each source file
+(the DAGs of one file share its text and everything worked out from it). Scores
+are cached per version, so a DAG is loaded and scored again only when its code,
+its file or the facts its checks use change. A schedule's interval is measured
+once per schedule per hour.
 
 ## How run reliability is read
 
