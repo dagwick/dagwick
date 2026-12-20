@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { ACK_FILTER_LABEL, type AckFilter, matchesAck } from "./acks";
 import { fetchFleet, useLoad } from "./api";
@@ -9,7 +9,7 @@ import { SeasonEffects, SeasonGreeting } from "./SeasonEffects";
 import { gradeFor, useThresholds } from "./grades";
 import { csvFileName, download, fleetCsv } from "./csv";
 import { type Scope, inScope, readScope, scopeLabel, scopeOptions, writeScope } from "./scope";
-import { useSeason } from "./useSeason";
+import { preloadSeason, useSeason } from "./useSeason";
 import {
   FILTER_LEVELS,
   type FilterLevel,
@@ -69,6 +69,7 @@ const MAX_COMMON = 6;
 
 export function FleetView() {
   const { data, error, reload } = useLoad((s) => fetchFleet(s), []);
+  useEffect(preloadSeason, []); // alongside the fleet, not after it
   if (error)
     return (
       <Empty

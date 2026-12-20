@@ -15,6 +15,7 @@ docs/checks.md, "Write a check pack".
 
 from __future__ import annotations
 
+import functools
 import inspect
 import logging
 import threading
@@ -399,20 +400,29 @@ def _given_line(finding: Finding) -> int | None:
     return line if isinstance(line, int) and not isinstance(line, bool) and line > 0 else None
 
 
+@functools.lru_cache(maxsize=64)
+def _locator(source: str) -> Any:
+    """One file's :class:`dagwick.lint.Locator`, shared by the DAGs it defines: it only
+    reads the file, and building it walks the whole file."""
+    from dagwick.lint import Locator
+
+    return Locator(source)
+
+
 def _locate(dag_id: str, results: list[CheckResult], source: str) -> list[CheckResult]:
     """Fill ``line`` on the checks that need work and don't name a line themselves.
 
     The line is the first place ``dagwick check`` reports for the check, found in the
     source with ``ast`` (never run).
     """
-    from dagwick.lint import Locator, diagnostics
+    from dagwick.lint import diagnostics
 
     pending = [r for r in results if r.line is None and r.status in ("fail", "warn")]
     if not pending:
         return results
     report = {"dag_id": dag_id, "checks": [asdict(r) for r in pending]}
     first: dict[str, int] = {}
-    for d in diagnostics(report, Locator(source), {}):
+    for d in diagnostics(report, _locator(source), {}):
         first[d.check_id] = min(d.line, first.get(d.check_id, d.line))
     return [replace(r, line=first[r.id]) if r.id in first else r for r in results]
 
