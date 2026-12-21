@@ -269,7 +269,7 @@ change the score or the exit code.
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.5.0
+  rev: v0.5.1
   hooks:
     - id: dagwick-fix   # apply safe fixes; the commit stops so you can review them
     - id: dagwick       # grade the changed DAG files
@@ -289,7 +289,7 @@ Dagwick itself and needs nothing else. It needs Dagwick 0.5.0 or newer:
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.5.0
+  rev: v0.5.1
   hooks:
     - id: dagwick-static   # grade the changed DAG files from their source
       args: [--min-grade, C]   # default: D
