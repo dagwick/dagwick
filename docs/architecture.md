@@ -38,7 +38,7 @@ flowchart LR
 | Acknowledgements | `src/dagwick/acknowledge.py` | Reads `# dagwick: ack` comments from DAG source with `tokenize`, never by executing it. |
 | History and health | `src/dagwick/history.py`, `health.py` | Score past DAG versions, and summarise recent runs and task retries, with read-only SQLAlchemy queries. |
 | Run reliability | `src/dagwick/reliability.py`, `ui/src/reliability/` | The Run reliability panel on the DAG tab: the reliability level, the summary strip, the critical path of a typical run, time lost to retries and waiting on it, and retry outcomes. Pure functions over plain records of runs, task tries and the task graph; `fetch_reliability` reads them and `summarise_reliability` builds the `GET /dagwick/api/reliability?dag_id=…` response. `fleet_reliability` gives every DAG's level and time lost to the fleet page. Not part of the score. See [reliability.md](reliability.md). |
-| Settings | `src/dagwick/settings.py` | Optional, non-secret `[dagwick]` settings: `seasonal_moods`, `disabled_checks`, `weights`, `grades`. |
+| Settings | `src/dagwick/settings.py` | Optional, non-secret `[dagwick]` settings: `seasonal_moods`, `disabled_checks`, `weights`, `grades`, `reliability`, `reliability_cache_seconds`. |
 | Themes | `src/dagwick/themes.py`, `snow.py`, `halloween.py` | Seasonal themes for the whole Airflow UI, added to Airflow's `/ui/config` reply by a middleware. |
 | UI | `ui/src/` → `src/dagwick/static/dagwick.js` | React and TypeScript, built with Vite into one bundle that uses the React Airflow already provides. |
 | CLI | `src/dagwick/cli.py` | `dagwick check <paths>`: loads DAG files with Airflow's `DagBag`, serializes them, and scores them with the same engine. |
@@ -78,12 +78,19 @@ fixed number of read-only queries:
   schedule. `summarise_reliability` then works out every section in Python, with no
   database.
 - **The fleet page** (`GET /dagwick/api/fleet`): at most **five** queries for all the
-  DAGs together, never one per DAG: run counts per DAG, their task counts, the
-  newest 10 runs of each DAG, their tries, and their earlier tries (3.1 to 3.3).
+  DAGs together, never one per DAG: run counts per DAG, their task counts (only for
+  DAGs whose level depends on the retry rate), the newest 10 runs of each DAG, their
+  tries, and their earlier tries (3.1 to 3.3). The tries are looked up 500 runs at a
+  time, so a fleet with more than 500 such runs takes one or two more per batch.
   The task graph and schedule come from the serialized DAG the fleet has already
   loaded to score each DAG, cached per version, so no DAG is loaded twice.
   When the reliability read fails, the fleet is returned without it and the error
-  is logged.
+  is logged. The page itself asks for the scores first (`?reliability=false`), then
+  for `GET /dagwick/api/fleet/reliability`, which first loads the task graph and
+  schedule of any DAG this worker hasn't scored. The task counts are kept per DAG
+  and day in each worker. After `reliability_cache_seconds` one more query on
+  `dag_run` finds the days whose runs changed, and only those are counted again.
+  Requests that arrive together count once.
 
 [reliability.md](reliability.md) has what each number means and how it is worked
 out.

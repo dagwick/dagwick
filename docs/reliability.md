@@ -97,6 +97,20 @@ its default.
 For example, `reliability = reliable_success:99.5, quiet_days:14` asks more of a
 Reliable DAG and leaves the rest as they are.
 
+### How fresh the retry rate is
+
+Counting retried tasks reads every task instance of the 30 days, which takes seconds on
+a big database. Each api-server worker therefore keeps a DAG's counts for 10 minutes, so
+the retry rate can be that old (on the DAG tab, only for DAGs with 500 finished runs or
+more). After that, only the days whose runs changed are counted again, so the full count
+happens once after a worker starts. Runs, last success, last failure and stale data are always read live. To change
+it, set the seconds (0 counts every time):
+
+```ini
+[dagwick]
+reliability_cache_seconds = 600
+```
+
 ## Summary strip
 
 | Number | What it is |
@@ -238,8 +252,8 @@ linked.
 - **Time lost is estimated from each DAG's newest 10 runs**, not 60, and scaled to its
   window, using its latest task graph. The tooltip says when a figure is an estimate.
   It can differ a little from the DAG tab's, which reads more runs.
-- It takes at most five queries for the whole fleet, however many DAGs there are (four
-  on Airflow 3.4). On 300 DAGs with 30 to 60 runs each, that took 0.25 to 0.45 s on SQLite.
+- It takes at most five queries for the whole fleet (four on Airflow 3.4), plus one or
+  two for each 500 runs past the first 500 whose tries are read. On 300 DAGs with 30 to 60 runs each, that took 0.25 to 0.45 s on SQLite.
 - When reliability can't be read, the page shows the grades as before. The fleet API
   adds a `reliability` key to each DAG: see
   [Fleet data in a dashboard](dashboards.md).

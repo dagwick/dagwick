@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 
 import { ACK_FILTER_LABEL, type AckFilter, matchesAck } from "./acks";
-import { fetchFleet, useLoad } from "./api";
+import { fetchFleet, fetchFleetReliability, useLoad } from "./api";
 import { BRAND, VERSION } from "./brand";
 import { DagLink, Empty, GradeBadge, Loading, Mascot, MiniRing, ScoreRing, brandEyebrow } from "./components";
 import { Dropdown } from "./Dropdown";
@@ -23,7 +23,7 @@ import {
   summaryLine,
 } from "./fleetReliability";
 import { formatDuration } from "./reliability/parts";
-import type { FleetDag, Grade, ReliabilityLevelName } from "./types";
+import type { FleetDag, FleetReliability, Grade, ReliabilityLevelName } from "./types";
 
 const GRADES: Grade[] = ["A", "B", "C", "D", "F"];
 const GRADE_LABEL: Record<Grade, string> = { A: "Shining", B: "Steady", C: "Dim", D: "Flickering", F: "Out" };
@@ -67,25 +67,42 @@ const RELIABILITY_DAYS = 30;
 const MAX_CHIPS = 3;
 const MAX_COMMON = 6;
 
+/** The fleet with each DAG's reliability, once that has loaded. */
+export function withReliability(dags: FleetDag[], found?: Record<string, FleetReliability>): FleetDag[] {
+  return found ? dags.map((d) => ({ ...d, reliability: found[d.dag_id] })) : dags;
+}
+
 export function FleetView() {
   const { data, error, reload } = useLoad((s) => fetchFleet(s), []);
+  // After the scores, not beside them: on a slow database the two would compete, and the
+  // page would wait for the part it doesn't need yet.
+  const ready = Boolean(data?.dags.length);
+  const reliability = useLoad(
+    (s) => (ready ? fetchFleetReliability(s) : Promise.resolve(undefined)),
+    [ready],
+  );
   useEffect(preloadSeason, []); // alongside the fleet, not after it
+  const found = reliability.data?.dags;
+  const dags = useMemo(() => withReliability(data?.dags ?? [], found), [data, found]);
   if (error)
     return (
       <Empty
         title="Couldn't load the fleet"
         body={error}
         action={
-          <button className="dagwick-btn" onClick={reload}>
+          <button
+            className="dagwick-btn"
+            onClick={reload}
+          >
             Try again
           </button>
         }
       />
     );
   if (!data) return <Loading label="Checking every DAG…" />;
-  if (data.dags.length === 0)
+  if (dags.length === 0)
     return <Empty title="No DAGs yet" body="Once Airflow parses a DAG you can read, it shows up here." />;
-  return <Fleet dags={data.dags} truncated={data.truncated} />;
+  return <Fleet dags={dags} truncated={data.truncated} pending={!found && !reliability.error} />;
 }
 
 /** The drill-down filters, which only narrow the list (the scope is applied before). */
@@ -113,14 +130,19 @@ export function fleetRows(dags: FleetDag[], filters: RowFilters, sort: Sort = "w
     .sort(BY[sort]);
 }
 
-/** The fleet page for a list already loaded (exported for tests; `ack` is the ack filter it opens with). */
+/**
+ * The fleet page for a list already loaded (exported for tests; `ack` is the ack filter it opens with).
+ * `pending`: the DAGs' reliability is still loading, so its columns are drawn empty.
+ */
 export function Fleet({
   dags: fleet,
   truncated,
+  pending = false,
   ack: initialAck,
 }: {
   dags: FleetDag[];
   truncated: boolean;
+  pending?: boolean;
   ack?: AckFilter;
 }) {
   const seasonState = useSeason();
@@ -152,6 +174,7 @@ export function Fleet({
   // Older servers, or a reliability read that failed: the page looks as it did before.
   const hasReliability = reliability.known > 0;
   const sorts = sortOptions(hasReliability);
+  const showReliability = hasReliability || pending; // its space is kept, so nothing jumps
 
   const avg = dags.reduce((s, d) => s + d.score, 0) / dags.length;
   const thresholds = useThresholds();
@@ -274,10 +297,12 @@ export function Fleet({
         })}
       </section>
 
-      {hasReliability && <ReliabilitySummary summary={reliability} level={level} onLevel={setLevel} />}
+      {showReliability && (
+        <ReliabilitySummary summary={reliability} level={level} onLevel={setLevel} pending={pending} />
+      )}
 
       <div className="dagwick-fleet-grid">
-        <section className={`dagwick-list${hasReliability ? " dagwick-list--rv" : ""}`}>
+        <section className={`dagwick-list${showReliability ? " dagwick-list--rv" : ""}`}>
           <div className="dagwick-toolbar">
             <div className="dagwick-search-wrap">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -319,8 +344,8 @@ export function Fleet({
             <button
               className="dagwick-btn dagwick-csv"
               onClick={() => download(csvFileName(), fleetCsv(rows))}
-              disabled={rows.length === 0}
-              title={filtered || label ? "Download the DAGs shown, as CSV" : "Download every DAG, as CSV"}
+              disabled={rows.length === 0 || pending}
+              title={pending ? "Run reliability is still loading" : filtered || label ? "Download the DAGs shown, as CSV" : "Download every DAG, as CSV"}
             >
               Download CSV
             </button>
@@ -341,7 +366,7 @@ export function Fleet({
             <div className="dagwick-clear">No DAG matches.</div>
           ) : (
             <>
-              {hasReliability && (
+              {showReliability && (
                 <div className="dagwick-rows-head" aria-hidden="true">
                   <span />
                   <span>DAG</span>
@@ -391,7 +416,7 @@ export function Fleet({
                           </div>
                         )}
                       </div>
-                      {hasReliability && <RowReliability dag={d} />}
+                      {showReliability && <RowReliability dag={d} pending={pending} />}
                       <GradeBadge grade={d.grade} />
                       <span className="dagwick-row-go" aria-hidden="true">
                         ›
@@ -496,16 +521,25 @@ export function ReliabilitySummary({
   summary,
   level,
   onLevel,
+  pending = false,
 }: {
   summary: ReturnType<typeof summarise>;
   level?: FilterLevel;
   onLevel: (level?: FilterLevel) => void;
+  pending?: boolean;
 }) {
   return (
-    <section className="dagwick-frv" aria-label="Run reliability">
+    <section className="dagwick-frv" aria-label="Run reliability" aria-busy={pending}>
       <div className="dagwick-frv-text">
         <p className="dagwick-frv-line">
-          <span className="dagwick-frv-title">Run reliability</span> {summaryLine(summary, RELIABILITY_DAYS)}
+          <span className="dagwick-frv-title">Run reliability</span>{" "}
+          {pending ? (
+            <span className="dagwick-muted" role="status">
+              Reading the last {RELIABILITY_DAYS} days of runs…
+            </span>
+          ) : (
+            summaryLine(summary, RELIABILITY_DAYS)
+          )}
         </p>
         {summary.top.length > 0 && (
           <p className="dagwick-frv-top dagwick-muted">
@@ -535,7 +569,7 @@ export function ReliabilitySummary({
               aria-pressed={active}
             >
               <LevelMark level={l} />
-              {LEVEL_LABEL[l]} <span className="dagwick-num dagwick-muted">{n}</span>
+              {LEVEL_LABEL[l]} <span className="dagwick-num dagwick-muted">{pending ? "…" : n}</span>
             </button>
           );
         })}
@@ -566,7 +600,14 @@ export function LevelMark({ level }: { level: ReliabilityLevelName }) {
 }
 
 /** The row's Reliability and Time lost cells. Tooltips use title: the row is a link, so nothing inside may take focus. */
-export function RowReliability({ dag }: { dag: FleetDag }) {
+export function RowReliability({ dag, pending = false }: { dag: FleetDag; pending?: boolean }) {
+  if (pending)
+    return (
+      <span className="dagwick-row-rv" aria-hidden="true">
+        <span className="dagwick-row-level dagwick-muted">…</span>
+        <span className="dagwick-row-lost dagwick-muted">…</span>
+      </span>
+    );
   const r = dag.reliability;
   const lost = lostText(dag);
   return (

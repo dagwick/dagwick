@@ -575,14 +575,50 @@ def _fleet_tags(dag_ids: list[str]) -> dict[str, list[str]]:
     return tags
 
 
-def _fleet_reliability(dag_ids: list[str]) -> dict[str, dict[str, Any]]:
-    """Every DAG's reliability level and time lost (#176), from the facts the scores
-    just cached; empty when they cannot be read, so the rest of the page still works."""
+FACTS_BATCH = 100  # serialized DAGs held in memory at once while reading their facts
+
+
+def _load_missing_facts(dag_ids: list[str]) -> None:
+    """Cache the version facts of the DAGs this process hasn't scored in their latest
+    version. Scoring caches them, but another worker may have scored the fleet: without
+    them a DAG would never be stale and its time lost would be unknown."""
+    from airflow.models.serialized_dag import SerializedDagModel
+    from airflow.utils.session import create_session
+    from sqlalchemy import select
+
+    hashes = _latest_dag_hashes(dag_ids)
+    missing = [d for d, dag_hash in hashes.items() if _cache.sensors(d, dag_hash) is MISSING]
+    sdm = SerializedDagModel
+    for i in range(0, len(missing), FACTS_BATCH):
+        batch = missing[i : i + FACTS_BATCH]
+        with create_session() as session:
+            for row in session.scalars(
+                select(sdm).where(
+                    sdm.dag_id.in_(batch), sdm.dag_hash.in_({hashes[d] for d in batch})
+                )
+            ):
+                if row.dag_hash == hashes[row.dag_id]:
+                    data = row.data
+                    facts = _version_facts(row.dag_id, data)
+                    _cache.put_sensors(row.dag_id, row.dag_hash, sensor_task_ids(data), facts)
+
+
+def _read_fleet_reliability(dag_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """Every DAG's reliability level and time lost (#176), from the version facts cached."""
     from dagwick.reliability import fleet_reliability
 
+    return fleet_reliability(
+        dag_ids,
+        {dag_id: _cache.facts(dag_id) for dag_id in dag_ids},
+        settings=settings.reliability(),
+        cache_seconds=settings.reliability_cache_seconds(),
+    )
+
+
+def _fleet_reliability(dag_ids: list[str]) -> dict[str, dict[str, Any]]:
+    """The same, empty when it cannot be read, so the rest of the fleet still works."""
     try:
-        facts = {dag_id: _cache.facts(dag_id) for dag_id in dag_ids}
-        return fleet_reliability(dag_ids, facts, settings=settings.reliability())
+        return _read_fleet_reliability(dag_ids)
     except Exception:
         log.exception("dagwick: could not read run reliability for the fleet")
         return {}
@@ -700,31 +736,42 @@ def _fleet_reads(dag_ids: list[str]) -> _FleetReads:
     )
 
 
-# Like Airflow's own DAG list: the sub-permissions are checked once for the page, and
-# get_authorized_dag_ids below narrows the list to the DAGs this user may read.
-@app.get("/api/fleet", dependencies=_require_dag_read(*NEEDS["fleet"], dag=False))
-def fleet(user: Annotated[Any, _user()], status: StatusFilter = None) -> dict[str, Any]:
-    """Scores for every active DAG the current user may read.
-
-    ``status`` keeps only the DAGs with at least one check of those statuses (for
-    example ``ack`` for the DAGs that acknowledge a check).
-    """
+def _fleet_dags(user: Any) -> list[Any]:
+    """(dag_id, is_paused, owners, fileloc) of the active DAGs the user may read, by id."""
     from airflow.api_fastapi.app import get_auth_manager
     from airflow.models.dag import DagModel
     from airflow.utils.session import create_session
     from sqlalchemy import select
 
+    allowed = get_auth_manager().get_authorized_dag_ids(user=user, method="GET")
+    with create_session() as session:
+        return session.execute(
+            select(DagModel.dag_id, DagModel.is_paused, DagModel.owners, DagModel.fileloc)
+            .where(DagModel.is_stale.is_(False), DagModel.dag_id.in_(allowed))
+            .order_by(DagModel.dag_id)
+            .limit(FLEET_LIMIT)
+        ).all()
+
+
+# Like Airflow's own DAG list: the sub-permissions are checked once for the page, and
+# get_authorized_dag_ids (in _fleet_dags) narrows the list to the DAGs this user may read.
+@app.get("/api/fleet", dependencies=_require_dag_read(*NEEDS["fleet"], dag=False))
+def fleet(
+    user: Annotated[Any, _user()],
+    status: StatusFilter = None,
+    with_reliability: Annotated[bool, Query(alias="reliability")] = True,
+) -> dict[str, Any]:
+    """Scores for every active DAG the current user may read.
+
+    ``status`` keeps only the DAGs with at least one check of those statuses (for
+    example ``ack`` for the DAGs that acknowledge a check). ``reliability=false`` leaves
+    out each DAG's run reliability, the slowest part: the fleet page reads it from
+    ``/api/fleet/reliability``, so the scores don't wait for it.
+    """
     wanted = _statuses(status)
 
     try:
-        allowed = get_auth_manager().get_authorized_dag_ids(user=user, method="GET")
-        with create_session() as session:
-            rows = session.execute(
-                select(DagModel.dag_id, DagModel.is_paused, DagModel.owners, DagModel.fileloc)
-                .where(DagModel.is_stale.is_(False), DagModel.dag_id.in_(allowed))
-                .order_by(DagModel.dag_id)
-                .limit(FLEET_LIMIT)
-            ).all()
+        rows = _fleet_dags(user)
         per_file = _dags_per_file()
         dag_ids = [row[0] for row in rows]
         facts = _file_facts(dag_ids)
@@ -743,8 +790,6 @@ def fleet(user: Annotated[Any, _user()], status: StatusFilter = None) -> dict[st
             )
             if report is not None:
                 scored.append((dag_id, is_paused, owners, report))
-        # After scoring: each DAG's version facts are cached by then.
-        reliability = _fleet_reliability([dag_id for dag_id, *_ in scored])
         dags = [
             fleet_entry(
                 dag_id,
@@ -753,15 +798,31 @@ def fleet(user: Annotated[Any, _user()], status: StatusFilter = None) -> dict[st
                 report,
                 health.get(dag_id),
                 tags.get(dag_id),
-                reliability.get(dag_id),
             )
             for dag_id, is_paused, owners, report in scored
         ]
         if wanted:
             dags = [d for d in dags if dag_has_status(d, wanted)]
+        if with_reliability:  # after scoring: each DAG's version facts are cached by then
+            found = _fleet_reliability([d["dag_id"] for d in dags])
+            for d in dags:
+                if d["dag_id"] in found:
+                    d["reliability"] = found[d["dag_id"]]
     except Exception as exc:
         raise _server_error("failed to build fleet view", exc) from None
     return {"dags": dags, "truncated": len(rows) >= FLEET_LIMIT}
+
+
+# The same permissions as the fleet, and the same DAGs.
+@app.get("/api/fleet/reliability", dependencies=_require_dag_read(*NEEDS["fleet"], dag=False))
+def fleet_run_reliability(user: Annotated[Any, _user()]) -> dict[str, Any]:
+    """``dags``: dag_id -> its ``reliability`` in ``/api/fleet``, for the same DAGs."""
+    try:
+        dag_ids = [row[0] for row in _fleet_dags(user)]
+        _load_missing_facts(dag_ids)
+        return {"dags": _read_fleet_reliability(dag_ids)}
+    except Exception as exc:
+        raise _server_error("failed to read the fleet's run reliability", exc) from None
 
 
 @app.get("/api/config", dependencies=[_require_login()])
