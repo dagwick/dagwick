@@ -216,7 +216,7 @@ pre-commit:
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.5.1
+  rev: v0.5.2
   hooks:
     - id: dagwick-fix
     - id: dagwick
@@ -244,7 +244,7 @@ use the `dagwick-static` hook: pre-commit installs Dagwick for it.
 
 ```yaml
 - repo: https://github.com/dagwick/dagwick
-  rev: v0.5.1
+  rev: v0.5.2
   hooks:
     - id: dagwick-static
       args: [--min-grade, C]   # default: D
