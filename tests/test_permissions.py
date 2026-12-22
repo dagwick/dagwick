@@ -74,6 +74,7 @@ def test_fleet_needs_code_runs_and_task_instances(client, monkeypatch):
     assert set(api.NEEDS["fleet"]) == {"CODE", "RUN", "TASK_INSTANCE"}
     c, _ = client({"RUN", "TASK_INSTANCE"})  # no "DAG Code"
     assert c.get("/api/fleet").status_code == 403
+    assert c.get("/api/fleet/reliability").status_code == 403
 
 
 def test_a_sub_permission_this_airflow_lacks_is_skipped(monkeypatch):

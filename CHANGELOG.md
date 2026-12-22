@@ -4,7 +4,23 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5.1] - unreleased
+## [0.5.2] - unreleased
+
+### Fixed
+
+- **The fleet page no longer waits for run reliability**, which took seconds on every
+  load when DAGs have many runs and tasks. Scores show first; the reliability columns
+  fill in when `/api/fleet/reliability` (new) answers. `/api/fleet` still includes
+  reliability unless asked not to with `reliability=false`.
+- **Run reliability takes much less database work**, on the fleet page and the DAG tab.
+  Retried tasks are counted once per DAG and kept for 10 minutes in each api-server
+  worker (then only the days whose runs changed are counted again), and only for DAGs
+  whose level depends on them; the newest runs' tries are
+  looked up by run, so Postgres no longer has a reason to scan all of `task_instance`.
+  The new `reliability_cache_seconds` setting under `[dagwick]` changes the 10 minutes
+  (0 turns it off). Apart from retry counts up to that old, every number is unchanged.
+
+## [0.5.1] - 2026-12-20
 
 ### Fixed
 

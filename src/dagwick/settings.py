@@ -7,6 +7,7 @@
     grades = A:90, B:75, C:60, D:40           # lowest score for each grade
     reliability = reliable_success:98, unreliable_success:90, reliable_retry_rate:2,
                   quiet_days:7, min_runs:10   # Run reliability level (never scored)
+    reliability_cache_seconds = 600           # how long task retry counts are kept; 0: off
 
 Each value can also be set with an env var, for example AIRFLOW__DAGWICK__WEIGHTS.
 Every setting is optional. An invalid value is logged and ignored: it never
@@ -275,3 +276,30 @@ def parse_reliability(raw: str | None) -> dict[str, float]:
 def reliability() -> dict[str, float]:
     """The reliability thresholds from Airflow's configuration (defaults when unset)."""
     return parse_reliability(_read("reliability"))
+
+
+# Counting a busy DAG's retried tasks reads every task instance of 30 days.
+DEFAULT_RELIABILITY_CACHE_SECONDS = 600
+
+
+def parse_reliability_cache_seconds(raw: str | None) -> int:
+    """How long task retry counts are kept, in whole seconds; 0 counts every time."""
+    value = (raw or "").strip()
+    if not value:
+        return DEFAULT_RELIABILITY_CACHE_SECONDS
+    try:
+        seconds = int(value)
+    except ValueError:
+        seconds = -1
+    if seconds < 0:
+        log.warning(
+            "dagwick: ignoring reliability_cache_seconds %r (use a whole number of seconds, "
+            "0 to turn the cache off)",
+            raw,
+        )
+        return DEFAULT_RELIABILITY_CACHE_SECONDS
+    return seconds
+
+
+def reliability_cache_seconds() -> int:
+    return parse_reliability_cache_seconds(_read("reliability_cache_seconds"))

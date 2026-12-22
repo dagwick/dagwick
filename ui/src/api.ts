@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { API_BASE } from "./brand";
 import type { ThemeInfo } from "./themes";
-import type { FleetReport, Reliability, ScoreHistory, ScoreReport } from "./types";
+import type { FleetReliability, FleetReport, Reliability, ScoreHistory, ScoreReport } from "./types";
 
 async function get<T>(path: string, params: Record<string, string>, signal?: AbortSignal): Promise<T> {
   const url = new URL(`${API_BASE}${path}`, document.baseURI);
@@ -30,7 +30,12 @@ export const fetchReliability = (dagId: string, signal?: AbortSignal) =>
 export const fetchHistory = (dagId: string, signal?: AbortSignal) =>
   get<ScoreHistory>("/history", { dag_id: dagId }, signal);
 
-export const fetchFleet = (signal?: AbortSignal) => get<FleetReport>("/fleet", {}, signal);
+/** Scores only: run reliability can take seconds on a big database, so the page loads it on its own. */
+export const fetchFleet = (signal?: AbortSignal) => get<FleetReport>("/fleet", { reliability: "false" }, signal);
+
+/** Each DAG's run reliability, by DAG id. */
+export const fetchFleetReliability = (signal?: AbortSignal) =>
+  get<{ dags: Record<string, FleetReliability> }>("/fleet/reliability", {}, signal);
 
 export const fetchThemes = (signal?: AbortSignal) => get<ThemeInfo[]>("/themes", {}, signal);
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { summarise } from "./fleetReliability";
 import { fleetCsv } from "./csv";
-import { Fleet, LevelMark, ReliabilitySummary, RowReliability, fleetRows, sortOptions } from "./FleetView";
+import { Fleet, LevelMark, ReliabilitySummary, RowReliability, fleetRows, sortOptions, withReliability } from "./FleetView";
 import type { FleetDag, FleetReliability, ReliabilityLevelName } from "./types";
 
 // No browser in these tests: the page reads only the URL's query and builds links against the base URI.
@@ -263,5 +263,36 @@ describe("the ack filters (#206)", () => {
     expect(fleetRows(ACKS, {}).map((d) => d.dag_id)).toEqual(["expired", "both", "acked", "plain"]);
     const csv = fleetCsv(fleetRows(ACKS, { ack: "expired" })).split("\r\n");
     expect(csv.slice(1, -1).map((r) => r.split(",")[0])).toEqual(["expired", "both"]);
+  });
+});
+
+describe("while reliability is loading", () => {
+  const scores = FLEET.map(({ reliability: _, ...d }) => d);
+  const html = renderToStaticMarkup(<Fleet dags={scores} truncated={false} pending />);
+
+  it("shows every DAG's score and keeps the room for reliability", () => {
+    for (const d of scores) expect(html).toContain(d.dag_id);
+    expect(html).toContain("dagwick-list--rv");
+    expect(html).toContain('aria-busy="true"');
+    expect(text(html)).toContain("Reading the last 30 days of runs…");
+    expect(html).not.toContain("couldn't be read");
+  });
+
+  it("holds the CSV back, so it never misses its reliability columns", () => {
+    expect(html).toMatch(/<button[^>]*dagwick-csv[^>]*disabled=""/);
+    expect(draw(FLEET)).not.toMatch(/<button[^>]*dagwick-csv[^>]*disabled=""/);
+  });
+
+  it("looks as it did before reliability existed when the read failed", () => {
+    expect(draw(scores)).not.toContain("dagwick-list--rv");
+  });
+});
+
+describe("withReliability", () => {
+  it("adds each DAG's reliability by id, and leaves the list alone until it has loaded", () => {
+    const dags = [dag("a", 90), dag("b", 80)];
+    expect(withReliability(dags)).toBe(dags);
+    const found = { a: reliability("at_risk", 5), gone: reliability("reliable", 0) };
+    expect(withReliability(dags, found).map((d) => d.reliability?.level)).toEqual(["at_risk", undefined]);
   });
 });
