@@ -38,10 +38,12 @@ from __future__ import annotations
 
 import logging
 import statistics
+import threading
+import time
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
 from itertools import accumulate, pairwise
@@ -1974,15 +1976,22 @@ def fetch_reliability(dag_id: str, now: datetime | None = None) -> dict[str, Any
     """A DAG's ``/reliability`` response: ``read_reliability``, then summarised with the
     thresholds from Airflow's configuration. None when the DAG has no serialized version."""
     from dagwick.settings import reliability as reliability_settings
+    from dagwick.settings import reliability_cache_seconds
 
     settings = reliability_settings()
     quiet_days = int(_thresholds(settings)["quiet_days"])
-    records = read_reliability(dag_id, now, quiet_days=quiet_days)
+    records = read_reliability(
+        dag_id, now, quiet_days=quiet_days, cache_seconds=reliability_cache_seconds()
+    )
     return None if records is None else records.summarise(settings)
 
 
 def read_reliability(
-    dag_id: str, now: datetime | None = None, *, quiet_days: int | None = None
+    dag_id: str,
+    now: datetime | None = None,
+    *,
+    quiet_days: int | None = None,
+    cache_seconds: float = 0,
 ) -> Records | None:
     """Read a DAG's runs, tries and task graphs (read-only) as plain records.
 
@@ -2003,7 +2012,7 @@ def read_reliability(
     from airflow.models.serialized_dag import SerializedDagModel
     from airflow.models.taskinstance import TaskInstance
     from airflow.utils.session import create_session
-    from sqlalchemy import func, null, or_, select
+    from sqlalchemy import and_, case, func, null, or_, select
 
     try:
         from airflow.models.taskinstancehistory import TaskInstanceHistory
@@ -2017,43 +2026,47 @@ def read_reliability(
     now = now or datetime.now(timezone.utc)
     since = now - timedelta(days=WINDOW_DAYS)
     ti = TaskInstance
-    current = [ti.dag_id == DagRun.dag_id, ti.run_id == DagRun.run_id, ti.state.in_(FINISHED)]
-    if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
-        current.append(ti.working_set.is_(True))
-    finished = select(func.count()).where(*current).correlate(DagRun).scalar_subquery()
-    retried = (
-        select(func.count()).where(*current, ti.try_number > 1).correlate(DagRun).scalar_subquery()
-    )
     run_after = getattr(DagRun, "run_after", None) or DagRun.logical_date
     version = getattr(DagRun, "created_dag_version_id", null())
+    newest_runs = (
+        select(
+            DagRun.run_id.label("run_id"),
+            DagRun.state.label("state"),
+            DagRun.start_date.label("start_date"),
+            DagRun.end_date.label("end_date"),
+            version.label("version"),
+            DagRun.run_type.label("run_type"),
+            DagRun.queued_at.label("queued_at"),
+            run_after.label("run_after"),
+        )
+        .where(
+            DagRun.dag_id == dag_id,
+            DagRun.state.in_(FINISHED),
+            DagRun.end_date >= since,
+        )
+        .order_by(DagRun.end_date.desc())
+        .limit(MAX_RUNS)
+        .subquery()
+    )
+    n = newest_runs.c
+    current = [ti.dag_id == dag_id, ti.run_id == n.run_id, ti.state.in_(FINISHED)]
+    if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
+        current.append(ti.working_set.is_(True))
 
     with create_session() as session:
         rows = session.execute(
-            select(
-                DagRun.run_id,
-                DagRun.state,
-                DagRun.start_date,
-                DagRun.end_date,
-                version,
-                DagRun.run_type,
-                DagRun.queued_at,
-                run_after,
-                finished,
-                retried,
-            )
-            .where(
-                DagRun.dag_id == dag_id,
-                DagRun.state.in_(FINISHED),
-                DagRun.end_date >= since,
-            )
-            .order_by(DagRun.end_date.desc())
-            .limit(MAX_RUNS)
+            # One pass over the runs' task instances for both counts.
+            select(*n, func.count(ti.id), func.sum(case((ti.try_number > 1, 1), else_=0)))
+            .select_from(newest_runs)
+            .outerjoin(ti, and_(*current))
+            .group_by(*n)
+            .order_by(n.end_date.desc())
         ).all()
         totals = None
         if len(rows) >= MAX_RUNS:  # more runs than the records hold: count them all
             if quiet_days is None:
                 quiet_days = int(DEFAULT_RELIABILITY["quiet_days"])
-            totals = read_totals(session, dag_id, now, quiet_days)
+            totals = read_totals(session, dag_id, now, quiet_days, cache_seconds)
         raw_versions = {_text(row[4]): row[4] for row in rows[:DETAIL_RUNS] if row[4] is not None}
         runs = [
             Run(
@@ -2146,12 +2159,170 @@ def read_reliability(
     )
 
 
-def read_totals(session: Any, dag_id: str, now: datetime, quiet_days: int) -> WindowTotals:
+# One day of a DAG's window: its runs (how many, first and last end) and their counts.
+_Day = tuple[tuple[Any, ...], tuple[int, int]]
+
+
+class TaskCounts:
+    """Per DAG, the task instances that finished in its window's runs and how many of
+    them were retried, kept for a while in this process.
+
+    Counting them reads every task instance of the window, by far the most expensive
+    read here, for a rate that barely moves within minutes. Everything else (runs, last
+    success, last failure) is always read live. Kept per DAG, never per response: a
+    caller only ever gets the DAGs it asks for, and it asks for the ones its user may
+    read. One thread counts at a time, so requests that arrive together count once.
+    When the time is up, only the days whose runs changed are counted again.
+    """
+
+    def __init__(self, max_entries: int = 5000) -> None:
+        self._data: dict[str, tuple[float, tuple[int, int]]] = {}  # dag_id -> (when, counts)
+        self._lock = threading.Lock()  # guards _data, never held during a query
+        self._days: dict[str, dict[str, _Day]] = {}  # only used while holding _counting
+        self._counting = threading.Lock()
+        self._max = max_entries
+
+    def get(
+        self, session: Any, dag_ids: Sequence[str], since: datetime, ttl: float = 0
+    ) -> dict[str, tuple[int, int]]:
+        """dag_id -> (finished, retried), at most ``ttl`` seconds old; 0 always counts."""
+        if not dag_ids:
+            return {}
+        if ttl <= 0:
+            return self._count(session, dag_ids, since)
+        fresh = self._fresh(dag_ids, ttl)
+        if len(fresh) == len(set(dag_ids)):
+            return fresh  # without waiting for a thread that counts other DAGs
+        with self._counting:
+            fresh = self._fresh(dag_ids, ttl)  # another thread may just have counted them
+            missing = [dag_id for dag_id in dict.fromkeys(dag_ids) if dag_id not in fresh]
+            if missing:
+                counted = self._refresh(session, missing, since)
+                self._keep(counted)
+                fresh |= counted
+        return fresh
+
+    def _fresh(self, dag_ids: Sequence[str], ttl: float) -> dict[str, tuple[int, int]]:
+        oldest = time.monotonic() - ttl
+        with self._lock:
+            hits = {dag_id: self._data.get(dag_id) for dag_id in dag_ids}
+        return {dag_id: hit[1] for dag_id, hit in hits.items() if hit and hit[0] > oldest}
+
+    def _keep(self, counted: Mapping[str, tuple[int, int]]) -> None:
+        when = time.monotonic()
+        with self._lock:
+            for dag_id, counts in counted.items():
+                self._data.pop(dag_id, None)  # re-added last: the oldest go first
+                self._data[dag_id] = (when, counts)
+            while len(self._data) > self._max:
+                oldest = next(iter(self._data))
+                del self._data[oldest]
+                self._days.pop(oldest, None)
+
+    def _refresh(
+        self, session: Any, dag_ids: Sequence[str], since: datetime
+    ) -> dict[str, tuple[int, int]]:
+        """Count again only the days whose runs changed since the last count.
+
+        A finished run's task instances change only when it is cleared, and then it ends
+        again later: it leaves its day. So a day with as many runs as before, the first
+        and last ending when they did, still has the counts it had. Reading that from
+        ``dag_run`` is cheap, and usually only today and the window's oldest day changed.
+        """
+        from airflow.models.dagrun import DagRun
+        from sqlalchemy import and_, func, or_, select
+
+        day = func.date(DagRun.end_date)
+        in_window = [DagRun.state.in_(FINISHED), DagRun.end_date >= since]
+        seen: dict[str, dict[str, tuple[Any, ...]]] = {dag_id: {} for dag_id in dag_ids}
+        for dag_id, on, *runs in session.execute(
+            select(
+                DagRun.dag_id,
+                day,
+                func.count(),
+                func.min(DagRun.end_date),
+                func.max(DagRun.end_date),
+            )
+            .where(DagRun.dag_id.in_(list(dag_ids)), *in_window)
+            .group_by(DagRun.dag_id, day)
+        ).all():
+            seen[dag_id][str(on)] = tuple(runs)
+
+        kept: dict[str, dict[str, _Day]] = {}
+        new: list[str] = []  # DAGs never counted: their whole window
+        changed: dict[str, list[str]] = defaultdict(list)  # day -> the other DAGs to count
+        for dag_id, days in seen.items():
+            before = self._days.get(dag_id, {})
+            kept[dag_id] = {
+                d: before[d] for d, r in days.items() if d in before and before[d][0] == r
+            }
+            if days and not kept[dag_id]:
+                new.append(dag_id)
+                continue
+            for d in days.keys() - kept[dag_id].keys():
+                changed[d].append(dag_id)
+        parts = [DagRun.dag_id.in_(new)] if new else []
+        for d, ids in changed.items():
+            first = min(seen[dag_id][d][1] for dag_id in ids)
+            last = max(seen[dag_id][d][2] for dag_id in ids)
+            parts.append(and_(DagRun.dag_id.in_(ids), DagRun.end_date.between(first, last)))
+        counted = self._count_where(session, [*in_window, or_(*parts)], day) if parts else {}
+        for dag_id, days in seen.items():
+            for d, r in days.items():
+                if d not in kept[dag_id]:
+                    kept[dag_id][d] = (r, counted.get((dag_id, d), (0, 0)))
+        self._days.update(kept)
+        return {
+            dag_id: (sum(c[0] for _, c in days.values()), sum(c[1] for _, c in days.values()))
+            for dag_id, days in kept.items()
+        }
+
+    def _count(
+        self, session: Any, dag_ids: Sequence[str], since: datetime
+    ) -> dict[str, tuple[int, int]]:
+        from airflow.models.dagrun import DagRun
+
+        where = [
+            DagRun.dag_id.in_(list(dag_ids)),
+            DagRun.state.in_(FINISHED),
+            DagRun.end_date >= since,
+        ]
+        counted = self._count_where(session, where)
+        return {dag_id: counted.get((dag_id,), (0, 0)) for dag_id in dag_ids}
+
+    @staticmethod
+    def _count_where(session: Any, where: list[Any], *by: Any) -> dict[tuple, tuple[int, int]]:
+        """(dag_id, each of ``by``) -> (finished, retried) task instances of the runs."""
+        from airflow.models.dagrun import DagRun
+        from airflow.models.taskinstance import TaskInstance as ti
+        from sqlalchemy import and_, case, func, select
+
+        live = [ti.state.in_(FINISHED)]
+        if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
+            live.append(ti.working_set.is_(True))
+        rows = session.execute(
+            select(
+                DagRun.dag_id, *by, func.count(), func.sum(case((ti.try_number > 1, 1), else_=0))
+            )
+            .select_from(DagRun)
+            .join(ti, and_(ti.dag_id == DagRun.dag_id, ti.run_id == DagRun.run_id))
+            .where(*where, *live)
+            .group_by(DagRun.dag_id, *by)
+        ).all()
+        return {tuple(map(str, key)): (int(n or 0), int(r or 0)) for *key, n, r in rows}
+
+
+_task_counts = TaskCounts()
+
+
+def read_totals(
+    session: Any, dag_id: str, now: datetime, quiet_days: int, cache_seconds: float = 0
+) -> WindowTotals:
     """Every finished run of a DAG's window, counted in SQL (read-only, four queries
-    whatever the number of runs): run counts, task counts, and the newest success and
-    failure. For a DAG with more runs than the records hold (MAX_RUNS)."""
+    whatever the number of runs): run counts, task counts (up to ``cache_seconds``
+    old), and the newest success and failure. For a DAG with more runs than the records
+    hold (MAX_RUNS)."""
     from airflow.models.dagrun import DagRun
-    from airflow.models.taskinstance import TaskInstance
     from sqlalchemy import and_, case, func, select
 
     since = now - timedelta(days=WINDOW_DAYS)
@@ -2168,16 +2339,7 @@ def read_totals(session: Any, dag_id: str, now: datetime, quiet_days: int) -> Wi
             func.min(run_after),
         ).where(*in_window)
     ).one()
-    ti = TaskInstance
-    live = [ti.state.in_(FINISHED)]
-    if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
-        live.append(ti.working_set.is_(True))
-    tasks, retried = session.execute(
-        select(func.count(), func.sum(case((ti.try_number > 1, 1), else_=0)))
-        .select_from(ti)
-        .join(DagRun, and_(DagRun.dag_id == ti.dag_id, DagRun.run_id == ti.run_id))
-        .where(*in_window, *live)
-    ).one()
+    tasks, retried = _task_counts.get(session, [dag_id], since, cache_seconds)[dag_id]
 
     def newest(state: Any) -> Run | None:
         row = session.execute(
@@ -2194,8 +2356,8 @@ def read_totals(session: Any, dag_id: str, now: datetime, quiet_days: int) -> Wi
         runs=int(n or 0),
         succeeded=int(succeeded or 0),
         failed=int(failed or 0),
-        tasks_finished=int(tasks or 0),
-        tasks_retried=int(retried or 0),
+        tasks_finished=tasks,
+        tasks_retried=retried,
         quiet_days=quiet_days,
         failed_recently=int(recent or 0),
         last_success=newest(ok),
@@ -2213,6 +2375,7 @@ def read_totals(session: Any, dag_id: str, now: datetime, quiet_days: int) -> Wi
 # newest FLEET_DETAIL_RUNS runs instead of DETAIL_RUNS, scaled to the window.
 
 FLEET_DETAIL_RUNS = 10  # newest runs per DAG whose tries the fleet page reads
+FLEET_RUN_BATCH = 500  # runs looked up per tries query (two bind parameters each)
 
 
 @dataclass(frozen=True)
@@ -2262,13 +2425,17 @@ def fleet_reliability(
     facts: Mapping[str, VersionFacts | None],
     now: datetime | None = None,
     settings: Mapping[str, Any] | None = None,
+    cache_seconds: float = 0,
 ) -> dict[str, dict[str, Any]]:
     """dag_id -> its reliability level and time lost, for the fleet page (#176).
 
-    At most five queries for any number of DAGs, read-only: the window's run counts
-    per DAG (every finished run of the window, as on the DAG tab), the task counts of
-    those runs, the newest FLEET_DETAIL_RUNS runs of each DAG, their tries, and their
-    earlier tries where this Airflow keeps them apart (3.1-3.3). ``facts`` are each
+    Read-only, and never a query per DAG: the window's run counts per DAG (every
+    finished run of the window, as on the DAG tab), the task counts of those runs (only
+    for the DAGs whose level depends on the retry rate), the newest FLEET_DETAIL_RUNS
+    runs of each DAG, their tries, and their earlier tries where this Airflow keeps them
+    apart (3.1-3.3). That is at most five queries, plus one or two for each further
+    FLEET_RUN_BATCH runs whose tries are read. The task counts may be up to
+    ``cache_seconds`` old (``TaskCounts``). ``facts`` are each
     DAG's latest ``VersionFacts`` (None when unknown: then it is never stale and its
     time lost is None). The level is the DAG tab's; time lost is the DAG tab's measure
     from fewer runs, so it is estimated whenever a DAG ran more than that.
@@ -2276,7 +2443,7 @@ def fleet_reliability(
     from airflow.models.dagrun import DagRun
     from airflow.models.taskinstance import TaskInstance
     from airflow.utils.session import create_session
-    from sqlalchemy import and_, case, func, select
+    from sqlalchemy import and_, case, func, select, tuple_
 
     from dagwick.freshness import is_stale
 
@@ -2318,8 +2485,32 @@ def fleet_reliability(
     r = ranked.c
     ok, bad = r.state == "success", r.state == "failed"
     ti = TaskInstance
-    detail = select(r.dag_id, r.run_id).where(r.n <= FLEET_DETAIL_RUNS).subquery()
-    on_detail = and_(detail.c.dag_id == ti.dag_id, detail.c.run_id == ti.run_id)
+
+    def level_counts(dag_id: str) -> LevelCounts:
+        """The DAG's counts, without its tasks."""
+        finished, succeeded, recent, last_ok, last_bad, first_run = counts.get(
+            dag_id, (0, 0, 0, None, None, None)
+        )
+        known = facts.get(dag_id)
+        stale = bool(finished) and bool(known and known.interval)
+        if stale:
+            stale = is_stale(
+                known.interval,
+                now=now,
+                last_success=last_ok,
+                first_run=first_run,
+                start_date=known.start_date,
+                end_date=known.end_date,
+            )
+        return LevelCounts(
+            finished=int(finished or 0),
+            succeeded=int(succeeded or 0),
+            last_failed=last_bad is not None and (last_ok is None or _ts(last_bad) > _ts(last_ok)),
+            recent_failures=int(recent or 0),
+            stale=stale,
+            last_success=last_ok,
+            interval=known.interval if known else None,
+        )
 
     with create_session() as session:
         counts = {
@@ -2336,19 +2527,17 @@ def fleet_reliability(
                 ).group_by(r.dag_id)
             ).all()
         }
-        live = [ti.state.in_(FINISHED)]
-        if hasattr(ti, "working_set"):  # 3.4: only the live try of each instance
-            live.append(ti.working_set.is_(True))
-        tasks = {
-            dag_id: (int(n or 0), int(retried or 0))
-            for dag_id, n, retried in session.execute(
-                select(r.dag_id, func.count(), func.sum(case((ti.try_number > 1, 1), else_=0)))
-                .select_from(ranked)
-                .join(ti, and_(ti.dag_id == r.dag_id, ti.run_id == r.run_id))
-                .where(*live)
-                .group_by(r.dag_id)
-            ).all()
-        }
+        levels = {dag_id: level_counts(dag_id) for dag_id in dag_ids}
+        # The task counts are the expensive read (every task instance of the window), and
+        # the retry rate only tells Reliable from At risk: skip the DAGs that are neither.
+        undecided = [
+            dag_id
+            for dag_id, found in levels.items()
+            if decide_level(found, now, settings)["level"] in ("reliable", "at_risk")
+        ]
+        found_tasks = _task_counts.get(session, undecided, since, cache_seconds)
+        for dag_id, (n, retried) in found_tasks.items():
+            levels[dag_id] = replace(levels[dag_id], tasks_finished=n, tasks_retried=retried)
         runs: dict[str, list[Run]] = defaultdict(list)
         for dag_id, run_id, state, start, end in session.execute(
             select(r.dag_id, r.run_id, r.state, r.start_date, r.end_date).where(
@@ -2368,63 +2557,40 @@ def fleet_reliability(
                     .correlate(ti)
                     .scalar_subquery(),
                 ]
-            for row in session.execute(
-                select(ti.dag_id, *_try_columns(ti), *extra)
-                .join(detail, on_detail)
-                # 3.4 hides archived (earlier) tries from ORM queries unless asked.
-                .execution_options(include_all_attempts=True)
-            ).all():
-                rescheduled = bool(row[14]) if len(row) > 14 else False
-                tries[row[0]].append(_try(row[1:], rescheduled, row[15] if len(row) > 15 else None))
-            if TaskInstanceHistory is not None:
-                tih = TaskInstanceHistory
+            # By the runs' own keys: joined to ``ranked``, Postgres can misjudge how few
+            # runs match and scan all of task_instance.
+            keys = [(dag_id, run.run_id) for dag_id, found in runs.items() for run in found]
+            for i in range(0, len(keys), FLEET_RUN_BATCH):
+                batch = keys[i : i + FLEET_RUN_BATCH]
                 for row in session.execute(
-                    select(tih.dag_id, *_try_columns(tih)).join(
-                        detail, and_(detail.c.dag_id == tih.dag_id, detail.c.run_id == tih.run_id)
-                    )
+                    select(ti.dag_id, *_try_columns(ti), *extra)
+                    .where(tuple_(ti.dag_id, ti.run_id).in_(batch))
+                    # 3.4 hides archived (earlier) tries from ORM queries unless asked.
+                    .execution_options(include_all_attempts=True)
                 ).all():
-                    tries[row[0]].append(_try(row[1:]))
+                    rescheduled = bool(row[14]) if len(row) > 14 else False
+                    first_poke = row[15] if len(row) > 15 else None
+                    tries[row[0]].append(_try(row[1:], rescheduled, first_poke))
+                if TaskInstanceHistory is not None:
+                    tih = TaskInstanceHistory
+                    for row in session.execute(
+                        select(tih.dag_id, *_try_columns(tih)).where(
+                            tuple_(tih.dag_id, tih.run_id).in_(batch)
+                        )
+                    ).all():
+                        tries[row[0]].append(_try(row[1:]))
 
     result = {}
     for dag_id in dag_ids:
-        finished, succeeded, recent, last_ok, last_bad, first_run = counts.get(
-            dag_id, (0, 0, 0, None, None, None)
-        )
-        known = facts.get(dag_id)
-        stale = bool(finished) and bool(known and known.interval)
-        if stale:
-            stale = is_stale(
-                known.interval,
-                now=now,
-                last_success=last_ok,
-                first_run=first_run,
-                start_date=known.start_date,
-                end_date=known.end_date,
-            )
-        n_tasks, n_retried = tasks.get(dag_id, (0, 0))
-        level = decide_level(
-            LevelCounts(
-                finished=int(finished or 0),
-                succeeded=int(succeeded or 0),
-                last_failed=last_bad is not None
-                and (last_ok is None or _ts(last_bad) > _ts(last_ok)),
-                recent_failures=int(recent or 0),
-                tasks_finished=n_tasks,
-                tasks_retried=n_retried,
-                stale=stale,
-                last_success=last_ok,
-                interval=known.interval if known else None,
-            ),
-            now,
-            settings,
-        )
+        finished = levels[dag_id].finished
+        level = decide_level(levels[dag_id], now, settings)
         result[dag_id] = {
             "level": level["level"],
             "label": level["label"],
             "reasons": level["reasons"],
-            "runs": int(finished or 0),
+            "runs": finished,
             "time_lost": _fleet_time_lost(
-                runs.get(dag_id, []), tries.get(dag_id, []), int(finished or 0), known
+                runs.get(dag_id, []), tries.get(dag_id, []), finished, facts.get(dag_id)
             ),
         }
     return result

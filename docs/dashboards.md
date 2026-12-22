@@ -6,6 +6,9 @@ endpoint. Everything the fleet page shows comes from one read-only API,
 a scheduled job. It uses Airflow's own login and permissions, so a caller sees
 only the DAGs it is allowed to read.
 
+Run reliability is the slowest part to read. Add `?reliability=false` to leave it out;
+`/dagwick/api/fleet/reliability` returns it on its own, as `{"dags": {dag_id: …}}`.
+
 For a one-off report, use **Download CSV** on the fleet page instead.
 
 ## 1. Get an Airflow API token
